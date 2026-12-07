@@ -39,6 +39,7 @@ struct WrongBookPage {
   @State filter: string = WRONG_FILTER_NOT_MASTERED;
   @State questionType: string = '';
   @State sort: string = WRONG_SORT_RECENT;
+  @State reciteMode: boolean = this.repo.settings.practiceReciteModeEnabled;
   @State showScopeSheet: boolean = false;
   @State expandedScopeGroups: string[] = [];
 
@@ -108,7 +109,8 @@ struct WrongBookPage {
   }
 
   private startFilteredPractice(): void {
-    if (this.repo.startWrongBookPractice(this.filteredEntries(), false, '错题本', this.sort === WRONG_SORT_RANDOM)) {
+    if (this.repo.startWrongBookPractice(this.filteredEntries(), this.reciteMode, '错题本',
+      this.sort === WRONG_SORT_RANDOM, this.reciteMode)) {
       router.pushUrl({ url: 'pages/PracticePage' });
     }
   }
@@ -235,7 +237,7 @@ struct WrongBookPage {
         .borderRadius(14)
         .width('100%')
       } else {
-        this.summaryCard(this.repo.wrongBookPracticeEntries(this.filteredEntries(), false).length)
+        this.summaryCard(this.repo.wrongBookPracticeEntries(this.filteredEntries(), this.reciteMode).length)
         ForEach(this.filteredEntries(), (entry: WrongQuestionEntry) => {
           this.wrongCard(entry)
         }, (entry: WrongQuestionEntry): string => `${entry.bankId}#${entry.question.id}`)
@@ -340,8 +342,13 @@ struct WrongBookPage {
       }
       .width('100%')
 
+      SettingToggleRow({ title: '背题模式', subtitle: '直接看答案和解析', value: this.reciteMode, onToggle: (): void => {
+        this.reciteMode = !this.reciteMode;
+        this.tick += 1;
+      } })
       Row({ space: 10 }) {
-        PillButton({ label: reviewCount > 0 ? `刷当前筛选（${reviewCount} 题）` : '当前筛选无可刷题',
+        PillButton({ label: reviewCount > 0 ? `${this.reciteMode ? '背' : '刷'}当前筛选（${reviewCount} 题）`
+          : `当前筛选无可${this.reciteMode ? '背' : '刷'}题`,
           primary: true, isEnabled: reviewCount > 0, grow: true, onTap: (): void => {
             this.startFilteredPractice();
           } })
@@ -351,7 +358,7 @@ struct WrongBookPage {
       }
       .width('100%')
 
-      if (reviewCount === 0) {
+      if (reviewCount === 0 && !this.reciteMode) {
         InfoNotice({ text: this.filter === WRONG_FILTER_MASTERED
           ? '已掌握题不会进入刷错题。需要复习时可先标为未掌握。' : '当前筛选下没有需要复习的错题。' })
       }
@@ -433,7 +440,7 @@ struct WrongBookPage {
       .width('100%')
       Row() {
         PillButton({ label: '打开本题', primary: false, isEnabled: true, grow: false, onTap: (): void => {
-          if (this.repo.openWrongQuestion(entry)) {
+          if (this.repo.openWrongQuestion(entry, this.reciteMode)) {
             router.pushUrl({ url: 'pages/PracticePage' });
           }
         } })

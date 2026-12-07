@@ -2,6 +2,8 @@
  * 分区标题解析 — 1:1 移植自 Android SectionTitleParser.kt。
  */
 import { parseTypeLabel, extractLeadingTypeLabel } from './QuestionTypeLabelParser';
+import { QuestionType } from '../../domain/Models';
+import { isStructuredAnalysisLine } from './ParserUtils';
 
 export class SectionInfo {
   title: string;
@@ -24,6 +26,13 @@ const ANSWER_SECTION_REGEX = /(集中答案|集中解析|参考答案|标准答�
 const EXACT_ANSWER_SECTION_TITLE_REGEX = /^\s*(?:[一二三四五六七八九十百]+|\d{1,3})?[、.．]?\s*(?:集中答案|集中解析|参考答案|标准答案|正确答案|答案(?:与|及)?解析|答案解析|试题答案|答题要点|参考要点|参考思路|答题思路|作答思路|评分要点|答案区|解析区|答案部分)\s*[:：]?\s*$/;
 const QUESTION_BLANK_MARKER_REGEX = /[（(]\s*[)）]/;
 const QUESTION_PROMPT_KEYWORD_REGEX = /(?:[?？]|(?:下列|以下|哪[一项种个]|哪个|哪种|哪项|不正确|不属于|正确|错误|属于|包括|主要|应当|应该|可以|能够|能否|是否|为什么|如何))/;
+const GROUPED_CHOICE_TITLE_REGEX = /^(A3|B1)\s*(?:型题|题)(?:\s*[（(][^）)]*[）)])?\s*[:：]?$/i;
+const VOLUME_HEADING_REGEX = /^分卷\s*[一二三四五六七八九十百\d]+\s*[:：]\s*\S/;
+
+export function groupedChoiceTypeOf(title: string): string {
+  const match = GROUPED_CHOICE_TITLE_REGEX.exec(title);
+  return match === null ? '' : match[1].toUpperCase();
+}
 
 function looksLikeShortGenericSectionTitle(rest: string): boolean {
   const text = rest.trim().replace(/[:：]+$/, '');
@@ -83,9 +92,12 @@ function looksLikeNumberedQuestionStemLine(title: string): boolean {
 
 export function parseSectionTitle(rawLine: string): SectionInfo | null {
   const title = rawLine.trim();
-  if (title.length === 0 || title.length > 60) {
+  if (title.length === 0 || isStructuredAnalysisLine(title)) {
     return null;
   }
+  if (VOLUME_HEADING_REGEX.test(title)) return new SectionInfo(title, null, false);
+  if (groupedChoiceTypeOf(title).length > 0) return new SectionInfo(title, QuestionType.SINGLE, false);
+  if (title.length > 60) return null;
 
   if (isExactAnswerSectionTitle(title)) {
     return new SectionInfo(title, null, true);

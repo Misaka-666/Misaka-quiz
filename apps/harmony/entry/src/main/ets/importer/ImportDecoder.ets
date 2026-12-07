@@ -108,7 +108,7 @@ function totalSizeOf(entries: ExtractedEntry[]): number {
   return total;
 }
 
-function cleanupDir(path: string): void {
+export function cleanupImportDir(path: string): void {
   try {
     if (fileIo.accessSync(path)) {
       fileIo.rmdirSync(path);
@@ -122,7 +122,8 @@ function cleanupDir(path: string): void {
 export async function decodeImportFile(
   context: common.UIAbilityContext,
   bytes: ArrayBuffer,
-  fileName: string
+  fileName: string,
+  imageDir?: string
 ): Promise<DecodeOutcome> {
   if (bytes.byteLength === 0) {
     const empty = new DecodeOutcome();
@@ -141,7 +142,7 @@ export async function decodeImportFile(
     let zipFailed = false;
     let zipErrorDetail = '';
     if (looksLikeZip(byteView)) {
-      const stamp = Date.now();
+      const stamp = util.generateRandomUUID(true);
       const tmpRoot = `${context.filesDir}/misaka`;
       const tmpZip = `${tmpRoot}/tmp_import_${stamp}.zip`;
       const tmpDir = `${tmpRoot}/tmp_import_${stamp}`;
@@ -172,7 +173,7 @@ export async function decodeImportFile(
     const hasWorksheets = entries !== null && entries.some((e: ExtractedEntry): boolean => e.name.startsWith('xl/worksheets/'));
 
     if (lowerName.endsWith('.docx') || hasDocumentXml) {
-      return await decodeDocx(context, entries, zipFailed, zipErrorDetail, lowerName.endsWith('.docx') || hasDocumentXml);
+      return await decodeDocx(context, entries, zipFailed, zipErrorDetail, imageDir);
     }
     if (lowerName.endsWith('.xlsx') || hasWorksheets) {
       return decodeXlsx(entries, zipFailed, zipErrorDetail);
@@ -187,7 +188,8 @@ export async function decodeImportFile(
     const plain = new DecodeOutcome();
     plain.ok = true;
     plain.content = new ImportedContent();
-    plain.content.text = normalizeText(decodePlainText(byteView));
+    const decoded = decodePlainText(byteView);
+    plain.content.text = lowerName.endsWith('.json') ? decoded : normalizeText(decoded);
     return plain;
   } finally {
     if (tmpZipToClean.length > 0) {
@@ -200,7 +202,7 @@ export async function decodeImportFile(
       }
     }
     if (tmpDirToClean.length > 0) {
-      cleanupDir(tmpDirToClean);
+      cleanupImportDir(tmpDirToClean);
     }
   }
 }
@@ -230,7 +232,7 @@ async function decodeDocx(
   entries: ExtractedEntry[] | null,
   zipFailed: boolean,
   zipErrorDetail: string,
-  isDocxRoute: boolean
+  imageDir?: string
 ): Promise<DecodeOutcome> {
   if (entries === null) {
     return zipFailed
@@ -240,9 +242,7 @@ async function decodeDocx(
   }
   const documentEntry = entries.find((e: ExtractedEntry): boolean => e.name === 'word/document.xml');
   if (documentEntry === undefined) {
-    return isDocxRoute
-      ? docxFailure('这个 docx 结构不完整，缺少可读取的正文内容。', 'missing word/document.xml')
-      : docxFailure('文件无法读取，可能已损坏。请重新导出或另存为 docx 后再试。', 'missing word/document.xml');
+    return docxFailure('这个 docx 结构不完整，缺少可读取的正文内容。', 'missing word/document.xml');
   }
   const documentXml = readTextFile(documentEntry.path);
   const relsEntry = entries.find((e: ExtractedEntry): boolean => e.name === 'word/_rels/document.xml.rels');
@@ -263,7 +263,7 @@ async function decodeDocx(
     return textOutcome(extractTextFromWordXml(documentXml), '这个 docx 结构不完整，缺少可读取的正文内容。');
   }
 
-  const sessionDir = `${context.filesDir}/question_assets/import_${Date.now()}`;
+  const sessionDir = imageDir ?? `${context.filesDir}/question_assets/import_${util.generateRandomUUID(true)}`;
   fileIo.mkdirSync(sessionDir, true);
   const pathByName = new Map<string, string>();
   for (const entry of entries) {

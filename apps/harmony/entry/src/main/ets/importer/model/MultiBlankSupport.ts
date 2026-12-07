@@ -25,7 +25,7 @@ function distinctStrings(values: string[]): string[] {
 export function cloneQuestion(q: Question): Question {
   const copy = new Question(q.id, q.type, q.question);
   copy.number = q.number;
-  copy.options = q.options.map((o: Option): Option => new Option(o.key, o.text));
+  copy.options = q.options.map((o: Option): Option => new Option(o.key, o.text, o.analysis));
   copy.answer = q.answer.slice();
   copy.blankAnswers = q.blankAnswers.map((g: string[]): string[] => g.slice());
   copy.analysis = q.analysis;

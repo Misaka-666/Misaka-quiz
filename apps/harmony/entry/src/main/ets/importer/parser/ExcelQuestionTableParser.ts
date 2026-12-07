@@ -14,6 +14,7 @@ const JUDGE_TRUE_ANSWER_REGEX = /^(对|正确|是|√|true|t)$/i;
 const JUDGE_FALSE_ANSWER_REGEX = /^(错|错误|否|×|x|false|f)$/i;
 const OPTION_COLUMN_KEY_A_REGEX = /^(?:选项)?([a-g])(?:选项|项)?$/;
 const OPTION_COLUMN_KEY_B_REGEX = /^(?:option|choice)([a-g])$/;
+const OPTION_ANALYSIS_HEADER_REGEX = /^([a-g])项解析$/;
 const HEADER_NOISE_REGEX = /[\s_\-—－:：.．()（）\[\]【】]/g;
 
 const NUMBER_HEADERS = ['序号', '题号', '编号', 'no', 'number', 'id', 'index'];
@@ -32,6 +33,7 @@ class HeaderMapping {
   typeColumn: number | null;
   stemColumn: number;
   optionColumns: Map<string, number>;
+  optionAnalysisColumns: Map<string, number>;
   combinedOptionsColumn: number | null;
   answerColumn: number | null;
   analysisColumn: number | null;
@@ -43,6 +45,7 @@ class HeaderMapping {
     typeColumn: number | null,
     stemColumn: number,
     optionColumns: Map<string, number>,
+    optionAnalysisColumns: Map<string, number>,
     combinedOptionsColumn: number | null,
     answerColumn: number | null,
     analysisColumn: number | null,
@@ -54,6 +57,7 @@ class HeaderMapping {
     this.typeColumn = typeColumn;
     this.stemColumn = stemColumn;
     this.optionColumns = optionColumns;
+    this.optionAnalysisColumns = optionAnalysisColumns;
     this.combinedOptionsColumn = combinedOptionsColumn;
     this.answerColumn = answerColumn;
     this.analysisColumn = analysisColumn;
@@ -93,6 +97,7 @@ export function parseExcelTable(text: string): Question[] {
       localMapping.typeColumn,
       localMapping.stemColumn,
       localMapping.optionColumns,
+      localMapping.optionAnalysisColumns,
       localMapping.combinedOptionsColumn,
       localMapping.answerColumn,
       localMapping.analysisColumn,
@@ -152,6 +157,12 @@ function parseQuestionRow(row: string[], mapping: HeaderMapping, fallbackNumber:
     options.push(new Option(key, value));
   });
   const type = inferQuestionType(explicitType, stem, options, rawAnswer);
+  if (type === QuestionType.SINGLE || type === QuestionType.MULTIPLE) {
+    for (const option of options) {
+      const column = mapping.optionAnalysisColumns.get(option.key);
+      if (column !== undefined) option.analysis = cell(row, column).trim();
+    }
+  }
   const normalizedOptions = normalizeOptionsForType(options, type);
   const answer = normalizeAnswer(rawAnswer, type);
   const multiBlank = extractMultiBlank(stem, type, normalizedOptions, rawAnswer, answer);
@@ -188,14 +199,18 @@ function buildHeaderMapping(header: string[], headerIndex: number): HeaderMappin
   let categoryColumn: number | null = null;
   let scoreColumn: number | null = null;
   const optionColumns = new Map<string, number>();
+  const optionAnalysisColumns = new Map<string, number>();
 
   for (let index = 0; index < header.length; index++) {
     const normalized = normalizeHeader(header[index]);
     if (normalized.length === 0) continue;
 
     const optionKey = optionColumnKey(normalized);
+    const optionAnalysis = OPTION_ANALYSIS_HEADER_REGEX.exec(normalized);
     if (optionKey !== null) {
       optionColumns.set(optionKey, index);
+    } else if (optionAnalysis !== null) {
+      optionAnalysisColumns.set(optionAnalysis[1].toUpperCase(), index);
     } else if (numberColumn === null && NUMBER_HEADERS.includes(normalized)) {
       numberColumn = index;
     } else if (typeColumn === null && TYPE_HEADERS.includes(normalized)) {
@@ -206,7 +221,7 @@ function buildHeaderMapping(header: string[], headerIndex: number): HeaderMappin
       combinedOptionsColumn = index;
     } else if (answerColumn === null && ANSWER_HEADERS.includes(normalized)) {
       answerColumn = index;
-    } else if (analysisColumn === null && ANALYSIS_HEADERS.includes(normalized)) {
+    } else if (normalized === '总解析' || (analysisColumn === null && ANALYSIS_HEADERS.includes(normalized))) {
       analysisColumn = index;
     } else if (categoryColumn === null && CATEGORY_HEADERS.includes(normalized)) {
       categoryColumn = index;
@@ -227,6 +242,7 @@ function buildHeaderMapping(header: string[], headerIndex: number): HeaderMappin
     typeColumn,
     stemColumn,
     optionColumns,
+    optionAnalysisColumns,
     combinedOptionsColumn,
     answerColumn,
     analysisColumn,

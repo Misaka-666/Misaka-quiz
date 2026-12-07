@@ -2,18 +2,22 @@
  * M3 导入面板：文件选择/粘贴文本 → 解码 → 解析 → 预览与手动修正 → 入库。
  * 文件解码走 importer/ImportDecoder.ets，解析走 importer/parser/QuizImportParser.ts，
  * 图片绑定走 importer/assets/QuestionImageBinder.ts。
- * M4 起作为 Index「导入」tab 的内嵌组件（无 @Entry，不占路由栈）。
+ * 供 Index「导入」和系统分享预览共用。
  */
 import { picker } from '@kit.CoreFileKit';
 import { common } from '@kit.AbilityKit';
-import { decodeImportFile, readUriBytes, baseNameOf, ImportedContent } from '../importer/ImportDecoder';
+import { util } from '@kit.ArkTS';
+import { cleanupImportDir, decodeImportFile, readUriBytes, baseNameOf, ImportedContent } from '../importer/ImportDecoder';
+import { takeSharedQuestionImport } from '../importer/SharedQuestionImport';
 import { parseStandardText, parseDualText } from '../importer/parser/QuizImportParser';
 import { attachImages } from '../importer/assets/QuestionImageBinder';
 import { ImportResult, ImportWarning } from '../importer/model/ImportModels';
-import { Question, QuestionType, DEFAULT_BANK_GROUP_NAME } from '../domain/Models';
+import { Option, Question, QuestionType, DEFAULT_BANK_GROUP_NAME } from '../domain/Models';
+import { cloneQuestion } from '../importer/model/MultiBlankSupport';
 import { QuizRepository } from '../state/QuizRepository';
+import { parseQuickEditAnswer } from '../state/AnswerJudge';
 import { MisakaAiClient } from '../ai/MisakaAiClient';
-import { AiReviewSuggestion, AiStreamCallback } from '../ai/AiTypes';
+import { AiAnalysisSuggestion, AiReviewSuggestion, AiStreamCallback } from '../ai/AiTypes';
 import { parseAnalysisSuggestions } from '../ai/AiCodec';
 import {
   aiSuggestionsForQuestion, canApplyAiSuggestion, isHardErrorAiSuggestion, isActionableAiSuggestion,
@@ -37,7 +41,9 @@ class SecondFilePayload {
 
 @Component
 export struct ImportPage {
+  sharedMode: boolean = false;
   @State bankName: string = '';
+  @State sharedFileName: string = '';
   @State statusText: string = '选择 docx / xlsx / txt 文件，或粘贴题目文本';
   @State busy: boolean = false;
   @State result: ImportResult | null = null;
@@ -47,6 +53,8 @@ export struct ImportPage {
   @State editStem: string = '';
   @State editAnswer: string = '';
   @State editAnalysis: string = '';
+  @State editOptions: Option[] = [];
+  @State editOptionAnalyses: string[] = [];
   @State editTypeIndex: number = 0;
   // M8 AI 核对/补解析/重构状态
   @State aiSuggestions: AiReviewSuggestion[] = [];
@@ -57,13 +65,61 @@ export struct ImportPage {
   @State editAiBusy: boolean = false;
   @State editAiStream: string = '';
   @State editAiError: string = '';
-  @State editAiSuggestion: string = '';
+  @State editAiSuggestion: AiAnalysisSuggestion | null = null;
+  private editAiGeneration: number = 0;
   private sourceText: string = '';
   private answerText: string = '';
+  private sharedImageDir: string = '';
+  private shareClosed: boolean = false;
   private typeOrder: string[] = [QuestionType.SINGLE, QuestionType.MULTIPLE, QuestionType.JUDGE, QuestionType.BLANK, QuestionType.SHORT];
 
   private context(): common.UIAbilityContext {
     return this.getUIContext().getHostContext() as common.UIAbilityContext;
+  }
+
+  aboutToAppear(): void {
+    if (this.sharedMode) {
+      void this.previewSharedFile();
+    }
+  }
+
+  aboutToDisappear(): void {
+    this.shareClosed = true;
+    if (!this.busy) {
+      this.discardSharedImages();
+    }
+  }
+
+  private discardSharedImages(): void {
+    if (this.sharedImageDir.length > 0) {
+      cleanupImportDir(this.sharedImageDir);
+      this.sharedImageDir = '';
+    }
+  }
+
+  private async previewSharedFile(): Promise<void> {
+    const shared = takeSharedQuestionImport();
+    this.sharedFileName = shared?.fileName ?? '';
+    if (shared === null || shared.bytes === null) {
+      this.statusText = shared?.error ?? '分享的文件已失效，请重新分享。';
+      return;
+    }
+    this.busy = true;
+    this.statusText = '正在识别题目…';
+    try {
+      this.sharedImageDir = `${this.context().filesDir}/question_assets/import_${util.generateRandomUUID(true)}`;
+      await this.importFromBytes(shared.bytes, shared.fileName);
+      if (this.result !== null && this.result.questions.length === 0) {
+        this.statusText = '文件里没有识别出题目，请检查内容后重新分享。';
+      }
+    } catch (_err) {
+      this.statusText = '无法解析这个文件，请检查文件后重新分享。';
+    } finally {
+      this.busy = false;
+      if (this.shareClosed || this.result === null || this.result.questions.length === 0) {
+        this.discardSharedImages();
+      }
+    }
   }
 
   private typeLabel(type: string): string {
@@ -87,7 +143,10 @@ export struct ImportPage {
   }
 
   private async importFromBytes(bytes: ArrayBuffer, fileName: string, second?: SecondFilePayload): Promise<void> {
-    const outcome = await decodeImportFile(this.context(), bytes, fileName);
+    const outcome = await decodeImportFile(this.context(), bytes, fileName, this.sharedImageDir || undefined);
+    if (this.sharedMode && this.shareClosed) {
+      return;
+    }
     if (!outcome.ok || outcome.content === null) {
       this.statusText = outcome.userMessage.length > 0
         ? `${outcome.userMessage}${outcome.technicalMessage.length > 0 ? `（${outcome.technicalMessage}）` : ''}`
@@ -119,8 +178,9 @@ export struct ImportPage {
     const answered = bound.questions.filter((q: Question): boolean => q.answer.length > 0).length;
     this.statusText = `${bound.strategyName}：${bound.questions.length} 题 / 已识别答案 ${answered} 题` +
       ` / 图片 ${content.images.length} 张`;
-    if (this.bankName.length === 0) {
-      this.bankName = '导入题库';
+    const detectedName = parsed.bankName;
+    if (this.bankName.length === 0 || this.bankName === '导入题库') {
+      this.bankName = detectedName.length > 0 ? detectedName : '导入题库';
     }
   }
 
@@ -158,7 +218,7 @@ export struct ImportPage {
       return;
     }
     this.result = new ImportResult(next, this.result.strategyName, this.result.warnings,
-      this.result.diagnostics);
+      this.result.diagnostics, this.result.bankName);
   }
 
   private runAiReview(): void {
@@ -237,26 +297,36 @@ export struct ImportPage {
       return;
     }
     const targets = remaining.slice(0, repo.settings.aiMaxQuestions);
+    const targetIds = new Set<string>(targets.map((q: Question): string => q.id));
+    const sourceResult = this.result;
     this.aiBusy = true;
     this.statusText = `AI 解析中：本次处理 ${targets.length} 道缺解析题（累计 ${this.aiAnalyzedIds.length + targets.length}/${pool.length}）。`;
     MisakaAiClient.generateAnalysis(repo.settings.aiApiBaseUrl, repo.settings.aiApiKey,
       repo.settings.aiModelName, targets, repo.settings.aiTimeoutSeconds)
       .then((suggestions): void => {
-        const byId = new Map<string, string>();
+        if (this.result !== sourceResult) {
+          this.statusText = '预览内容已更新，请重新生成 AI 解析。';
+          this.aiBusy = false;
+          return;
+        }
+        const byId = new Map<string, AiAnalysisSuggestion>();
         for (const item of suggestions) {
-          byId.set(item.questionId, item.analysis);
+          if (targetIds.has(item.questionId)) {
+            byId.set(item.questionId, item);
+          }
         }
         const appliedIds: string[] = [];
+        const editedQuestionId = this.result?.questions[this.editingIndex]?.id;
         const next = this.result?.questions.map((q: Question): Question => {
-          const text = byId.get(q.id);
-          if (text !== undefined && text.trim().length > 0 && shouldApplyAiAnalysis(q)) {
-            appliedIds.push(q.id);
-            return applyAiAnalysisSuggestion(q, text);
-          }
-          return q;
+          const suggestion = byId.get(q.id);
+          if (suggestion === undefined || q.id === editedQuestionId || !shouldApplyAiAnalysis(q)) return q;
+          const updated = applyAiAnalysisSuggestion(q, suggestion);
+          if (updated !== q) appliedIds.push(q.id);
+          return updated;
         }) ?? [];
         this.applyQuestions(next);
-        this.aiAnalyzedIds = this.aiAnalyzedIds.concat(targets.map((q: Question): string => q.id));
+        this.aiAnalyzedIds = this.aiAnalyzedIds.concat(Array.from(targetIds).filter((id: string): boolean =>
+          id !== editedQuestionId));
         this.aiAnalysisAppliedIds = this.aiAnalysisAppliedIds.concat(appliedIds);
         this.statusText = appliedIds.length === 0
           ? 'AI 解析完成：本批没有可写入的解析建议。'
@@ -340,6 +410,52 @@ export struct ImportPage {
   }
 
   // 编辑器内 AI 补解析（对齐 Android AiAnalysisFillPanel：流式生成 → 采纳写入编辑框）
+  private editorAnswer(type: string): string[] {
+    const raw = this.editAnswer.trim();
+    if (raw.length === 0) return [];
+    if (type === QuestionType.SINGLE || type === QuestionType.MULTIPLE || type === QuestionType.JUDGE) {
+      return parseQuickEditAnswer(raw, type, this.editOptions);
+    }
+    return raw.split(/[，,、\s]+/).filter((item: string): boolean => item.length > 0);
+  }
+
+  private editorOptions(): Option[] {
+    return this.editOptions.map((option: Option, index: number): Option =>
+      new Option(option.key, option.text, this.editOptionAnalyses[index]));
+  }
+
+  private resetEditorAi(): void {
+    this.editAiGeneration++;
+    this.editAiBusy = false;
+    this.editAiStream = '';
+    this.editAiError = '';
+    this.editAiSuggestion = null;
+  }
+
+  private isCurrentEditorAi(generation: number): boolean {
+    return generation === this.editAiGeneration && this.editingIndex >= 0;
+  }
+
+  private isEditorChoice(): boolean {
+    const type = this.typeOrder[this.editTypeIndex];
+    return type === QuestionType.SINGLE || type === QuestionType.MULTIPLE;
+  }
+
+  private adoptEditorAnalysis(): void {
+    const suggestion = this.editAiSuggestion;
+    if (suggestion === null) return;
+    if (suggestion.analysis.length > 0) {
+      this.editAnalysis = suggestion.analysis;
+    }
+    if (this.isEditorChoice()) {
+      this.editOptionAnalyses = this.editOptions.map((option: Option, index: number): string => {
+        const reason = suggestion.optionAnalysisForKey(option.key);
+        return reason.length > 0 ? reason : this.editOptionAnalyses[index];
+      });
+    }
+    this.editAiSuggestion = null;
+  }
+
   private runEditorAiAnalysis(): void {
     const repo = this.repo();
     if (this.editAiBusy) {
@@ -350,9 +466,8 @@ export struct ImportPage {
       return;
     }
     const stem = this.editStem.trim();
-    const answerRaw = this.editAnswer.replace(/[，,\s]+/g, '、');
-    const answers = answerRaw.trim().length > 0
-      ? answerRaw.split('、').filter((s: string): boolean => s.length > 0) : [];
+    const type = this.typeOrder[this.editTypeIndex] ?? QuestionType.SINGLE;
+    const answers = this.editorAnswer(type);
     if (stem.length === 0) {
       this.editAiError = '请先填写题干，再生成解析。';
       return;
@@ -361,29 +476,32 @@ export struct ImportPage {
       this.editAiError = '请先填写答案，再生成解析。';
       return;
     }
-    const draft = new Question('editor-draft', this.typeOrder[this.editTypeIndex] ?? QuestionType.SINGLE, stem);
+    const draft = new Question('editor-draft', type, stem);
     draft.answer = answers;
+    draft.options = this.editorOptions();
+    draft.analysis = this.editAnalysis;
+    this.resetEditorAi();
+    const generation = this.editAiGeneration;
     this.editAiBusy = true;
-    this.editAiError = '';
-    this.editAiSuggestion = '';
-    this.editAiStream = '';
     MisakaAiClient.generateAnalysisStreaming(repo.settings.aiApiBaseUrl, repo.settings.aiApiKey,
       repo.settings.aiModelName, [draft],
       new AiStreamCallback((): void => {}, (cumulative: string): void => {
-        this.editAiStream = cumulative;
+        if (this.isCurrentEditorAi(generation)) this.editAiStream = cumulative;
       }, (_full: string): void => {}),
       repo.settings.aiTimeoutSeconds)
       .then((full: string): void => {
+        if (!this.isCurrentEditorAi(generation)) return;
         const parsed = parseAnalysisSuggestions(full);
-        const text = parsed.length > 0 ? parsed[0].analysis.trim() : '';
-        if (text.length === 0) {
+        const suggestion = parsed.find((item: AiAnalysisSuggestion): boolean => item.questionId === draft.id);
+        if (suggestion === undefined || applyAiAnalysisSuggestion(draft, suggestion, true) === draft) {
           this.editAiError = 'AI 没有返回可用解析。';
         } else {
-          this.editAiSuggestion = text;
+          this.editAiSuggestion = suggestion;
         }
         this.editAiBusy = false;
       })
       .catch((err: Error): void => {
+        if (!this.isCurrentEditorAi(generation)) return;
         this.editAiError = err.message.length > 0 ? err.message : '请检查接口配置或网络。';
         this.editAiBusy = false;
       });
@@ -471,11 +589,10 @@ export struct ImportPage {
     this.editStem = q.question;
     this.editAnswer = q.answer.join('、');
     this.editAnalysis = q.analysis;
+    this.editOptions = q.options;
+    this.editOptionAnalyses = q.options.map((option: Option): string => option.analysis);
     this.editTypeIndex = Math.max(0, this.typeOrder.indexOf(q.type));
-    this.editAiBusy = false;
-    this.editAiStream = '';
-    this.editAiError = '';
-    this.editAiSuggestion = '';
+    this.resetEditorAi();
   }
 
   private applyEditor(): void {
@@ -483,15 +600,20 @@ export struct ImportPage {
       this.editingIndex = -1;
       return;
     }
-    const q = this.result.questions[this.editingIndex];
+    const q = cloneQuestion(this.result.questions[this.editingIndex]);
     q.question = this.editStem.trim().length > 0 ? this.editStem : q.question;
-    const answerRaw = this.editAnswer.replace(/[，,\s]+/g, '、');
-    q.answer = answerRaw.trim().length > 0 ? answerRaw.split('、').filter((s: string): boolean => s.length > 0) : q.answer;
-    q.analysis = this.editAnalysis;
     q.type = this.typeOrder[this.editTypeIndex] ?? q.type;
+    const answer = this.editorAnswer(q.type);
+    if (answer.length > 0 && (this.editAnswer !== q.answer.join('、') ||
+      q.type !== this.result.questions[this.editingIndex].type)) {
+      q.answer = answer;
+    }
+    q.analysis = this.editAnalysis;
+    q.options = this.editorOptions();
+    const index = this.editingIndex;
     this.editingIndex = -1;
-    // 触发刷新
-    this.result = new ImportResult(this.result.questions, this.result.strategyName, this.result.warnings, this.result.diagnostics);
+    this.applyQuestions(this.result.questions.map((original: Question, position: number): Question =>
+      position === index ? q : original));
   }
 
   private confirmImport(): void {
@@ -503,6 +625,10 @@ export struct ImportPage {
     const name = this.bankName.trim().length > 0 ? this.bankName.trim() : '导入题库';
     const bank = repo.importBank(name, DEFAULT_BANK_GROUP_NAME, this.result.questions);
     this.statusText = `已导入「${bank.name}」（${bank.questions.length} 题）`;
+    if (this.sharedMode) {
+      this.sharedImageDir = '';
+      this.result = null;
+    }
   }
 
   @Builder
@@ -554,7 +680,7 @@ export struct ImportPage {
         }
       }
       if (shouldApplyAiAnalysis(q)) {
-        Text('缺/短解析')
+        Text('解析待补')
           .fontSize(10)
           .fontColor(MisakaColors.AMBER)
           .backgroundColor(MisakaColors.AMBER_SOFT)
@@ -671,6 +797,25 @@ export struct ImportPage {
         .maxLines(2)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
         .width('100%')
+      if (q.type === QuestionType.SINGLE || q.type === QuestionType.MULTIPLE) {
+        ForEach(q.options, (option: Option) => {
+          Column({ space: 3 }) {
+            Text(`${option.key}. ${option.text}`)
+              .fontSize(13)
+              .fontColor(MisakaColors.TEXT)
+              .width('100%')
+            if (option.analysis.length > 0) {
+              Text(option.analysis)
+                .fontSize(12)
+                .fontColor(MisakaColors.TEXT_SUB)
+                .width('100%')
+                .padding({ left: 18 })
+            }
+          }
+          .width('100%')
+          .alignItems(HorizontalAlign.Start)
+        }, (option: Option): string => option.key)
+      }
       if (q.answer.length > 0) {
         Text(`答案：${q.answer.join('、')}`)
           .fontSize(12)
@@ -683,11 +828,9 @@ export struct ImportPage {
           .width('100%')
       }
       if (q.analysis.trim().length > 0) {
-        Text(`解析：${q.analysis}`)
+        Text(`总解析：${q.analysis}`)
           .fontSize(12)
           .fontColor(MisakaColors.TEXT_SUB)
-          .maxLines(2)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
           .width('100%')
       }
       if (this.aiReviewedIds.indexOf(q.id) >= 0 || this.aiAnalysisAppliedIds.indexOf(q.id) >= 0 ||
@@ -723,6 +866,7 @@ export struct ImportPage {
             .padding({ left: 12, right: 12, top: 5, bottom: 5 })
             .onClick(() => {
               this.editTypeIndex = typeIndex ?? 0;
+              this.resetEditorAi();
             })
         }, (type: string) => type)
       }
@@ -735,6 +879,7 @@ export struct ImportPage {
         .fontSize(13)
         .onChange((value: string) => {
           this.editStem = value;
+          this.resetEditorAi();
         })
       Text('答案（多个用顿号或逗号分隔）')
         .fontSize(12)
@@ -744,12 +889,31 @@ export struct ImportPage {
         .fontSize(13)
         .onChange((value: string) => {
           this.editAnswer = value;
+          this.resetEditorAi();
         })
-      Text('解析')
+      if (this.isEditorChoice()) {
+        ForEach(this.editOptions, (option: Option, index?: number) => {
+          Column({ space: 4 }) {
+            Text(`${option.key}. ${option.text}`)
+              .fontSize(13)
+              .fontColor(MisakaColors.TEXT)
+              .width('100%')
+            TextArea({ text: this.editOptionAnalyses[index ?? 0], placeholder: `${option.key} 项解析` })
+              .height(64)
+              .width('100%')
+              .fontSize(13)
+              .onChange((value: string): void => {
+                this.editOptionAnalyses[index ?? 0] = value;
+              })
+          }
+          .width('100%')
+        }, (option: Option): string => option.key)
+      }
+      Text('总解析')
         .fontSize(12)
         .fontColor(MisakaColors.TEXT_SUB)
         .alignSelf(ItemAlign.Start)
-      TextArea({ text: this.editAnalysis, placeholder: '解析内容（可留空，用 AI 补解析生成建议）' })
+      TextArea({ text: this.editAnalysis, placeholder: '填写总解析' })
         .height(72)
         .fontSize(13)
         .onChange((value: string) => {
@@ -781,20 +945,28 @@ export struct ImportPage {
             .fontColor(MisakaColors.RED)
             .width('100%')
         }
-        if (this.editAiSuggestion.length > 0) {
+        if (this.editAiSuggestion !== null) {
           Column({ space: 6 }) {
             Text('AI 建议解析')
               .fontSize(13)
               .fontWeight(FontWeight.Medium)
               .fontColor(MisakaColors.TEXT)
-            Text(this.editAiSuggestion)
-              .fontSize(12)
-              .fontColor(MisakaColors.TEXT_SUB)
-              .width('100%')
-            Text('AI 结果只写入当前编辑框，仍需手动保存题目。')
-              .fontSize(10)
-              .fontColor(MisakaColors.TEXT_TERTIARY)
-              .width('100%')
+            if (this.isEditorChoice()) {
+              ForEach(this.editOptions, (option: Option) => {
+                if ((this.editAiSuggestion?.optionAnalysisForKey(option.key) ?? '').length > 0) {
+                  Text(`${option.key} 项：${this.editAiSuggestion?.optionAnalysisForKey(option.key) ?? ''}`)
+                    .fontSize(12)
+                    .fontColor(MisakaColors.TEXT_SUB)
+                    .width('100%')
+                }
+              }, (option: Option): string => option.key)
+            }
+            if (this.editAiSuggestion.analysis.length > 0) {
+              Text(`总解析：${this.editAiSuggestion.analysis}`)
+                .fontSize(12)
+                .fontColor(MisakaColors.TEXT_SUB)
+                .width('100%')
+            }
             Text('采纳到解析')
               .fontSize(13)
               .fontWeight(FontWeight.Medium)
@@ -804,8 +976,7 @@ export struct ImportPage {
               .padding({ left: 14, right: 14, top: 7, bottom: 7 })
               .alignSelf(ItemAlign.Start)
               .onClick((): void => {
-                this.editAnalysis = this.editAiSuggestion;
-                this.editAiSuggestion = '';
+                this.adoptEditorAnalysis();
               })
           }
           .padding(10)
@@ -837,78 +1008,109 @@ export struct ImportPage {
     .width('86%')
   }
 
+  @Builder
+  importSourceControls() {
+    Row({ space: 10 }) {
+      Button(this.busy ? '处理中…' : '选择文件（可双文件）')
+        .layoutWeight(1)
+        .enabled(!this.busy)
+        .onClick(() => {
+          this.pickFiles();
+        })
+      Button(this.showPaste ? '收起粘贴' : '粘贴文本')
+        .layoutWeight(1)
+        .backgroundColor(MisakaColors.MUTED)
+        .fontColor(MisakaColors.TEXT)
+        .enabled(!this.busy)
+        .onClick(() => {
+          this.showPaste = !this.showPaste;
+        })
+    }
+    .width('100%')
+    Row({ space: 8 }) {
+      Button('内置示例 docx')
+        .layoutWeight(1)
+        .backgroundColor(MisakaColors.MUTED)
+        .fontColor(MisakaColors.TEXT)
+        .fontSize(12)
+        .enabled(!this.busy)
+        .onClick(() => {
+          this.importRawfile('sample_bank.docx', 'sample_bank.docx');
+        })
+      Button('测试 docx')
+        .layoutWeight(1)
+        .backgroundColor(MisakaColors.MUTED)
+        .fontColor(MisakaColors.TEXT)
+        .fontSize(12)
+        .enabled(!this.busy)
+        .onClick(() => {
+          this.importRawfile('m3_test.docx', 'm3_test.docx');
+        })
+      Button('测试 xlsx')
+        .layoutWeight(1)
+        .backgroundColor(MisakaColors.MUTED)
+        .fontColor(MisakaColors.TEXT)
+        .fontSize(12)
+        .enabled(!this.busy)
+        .onClick(() => {
+          this.importRawfile('m3_test.xlsx', 'm3_test.xlsx');
+        })
+    }
+    .width('100%')
+    if (this.showPaste) {
+      TextArea({ text: this.pasteText, placeholder: '粘贴题目/答案文本…' })
+        .height(120)
+        .width('100%')
+        .fontSize(13)
+        .onChange((value: string) => {
+          this.pasteText = value;
+        })
+      Button('解析粘贴文本')
+        .width('100%')
+        .enabled(!this.busy)
+        .onClick(() => {
+          this.parsePasted();
+        })
+    }
+  }
+
   build() {
     Stack({ alignContent: Alignment.Center }) {
       Column({ space: 10 }) {
-        Text('导入题库')
-          .fontSize(24)
-          .fontWeight(FontWeight.Bold)
-        TextInput({ text: this.bankName, placeholder: '题库名称（默认：导入题库）' })
+        if (this.sharedMode) {
+          Row({ space: 12 }) {
+            Button('返回', { buttonStyle: ButtonStyleMode.TEXTUAL })
+              .height(44)
+              .onClick((): void => {
+                this.getUIContext().getRouter().back();
+              })
+            Text('导入题库')
+              .fontSize(24)
+              .fontWeight(FontWeight.Bold)
+          }
           .width('100%')
-          .onChange((value: string) => {
-            this.bankName = value;
-          })
-        Row({ space: 10 }) {
-          Button(this.busy ? '处理中…' : '选择文件（可双文件）')
-            .layoutWeight(1)
-            .enabled(!this.busy)
-            .onClick(() => {
-              this.pickFiles();
-            })
-          Button(this.showPaste ? '收起粘贴' : '粘贴文本')
-            .layoutWeight(1)
-            .backgroundColor(MisakaColors.MUTED)
-            .fontColor(MisakaColors.TEXT)
-            .enabled(!this.busy)
-            .onClick(() => {
-              this.showPaste = !this.showPaste;
-            })
+          if (this.sharedFileName.length > 0) {
+            Text(this.sharedFileName)
+              .fontSize(14)
+              .fontColor(MisakaColors.TEXT_SUB)
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+              .width('100%')
+          }
+        } else {
+          Text('导入题库')
+            .fontSize(24)
+            .fontWeight(FontWeight.Bold)
         }
-        .width('100%')
-        Row({ space: 8 }) {
-          Button('内置示例 docx')
-            .layoutWeight(1)
-            .backgroundColor(MisakaColors.MUTED)
-            .fontColor(MisakaColors.TEXT)
-            .fontSize(12)
-            .enabled(!this.busy)
-            .onClick(() => {
-              this.importRawfile('sample_bank.docx', 'sample_bank.docx');
-            })
-          Button('测试 docx')
-            .layoutWeight(1)
-            .backgroundColor(MisakaColors.MUTED)
-            .fontColor(MisakaColors.TEXT)
-            .fontSize(12)
-            .enabled(!this.busy)
-            .onClick(() => {
-              this.importRawfile('m3_test.docx', 'm3_test.docx');
-            })
-          Button('测试 xlsx')
-            .layoutWeight(1)
-            .backgroundColor(MisakaColors.MUTED)
-            .fontColor(MisakaColors.TEXT)
-            .fontSize(12)
-            .enabled(!this.busy)
-            .onClick(() => {
-              this.importRawfile('m3_test.xlsx', 'm3_test.xlsx');
-            })
-        }
-        .width('100%')
-        if (this.showPaste) {
-          TextArea({ text: this.pasteText, placeholder: '粘贴题目/答案文本…' })
-            .height(120)
+        if (!this.sharedMode || (this.result !== null && this.result.questions.length > 0)) {
+          TextInput({ text: this.bankName, placeholder: '题库名称（默认：导入题库）' })
             .width('100%')
-            .fontSize(13)
             .onChange((value: string) => {
-              this.pasteText = value;
+              this.bankName = value;
             })
-          Button('解析粘贴文本')
-            .width('100%')
-            .enabled(!this.busy)
-            .onClick(() => {
-              this.parsePasted();
-            })
+        }
+        if (!this.sharedMode) {
+          this.importSourceControls()
         }
         Text(this.statusText)
           .fontSize(12)
@@ -965,7 +1167,8 @@ export struct ImportPage {
               ListItem() {
                 this.questionRow(q, index ?? 0)
               }
-            }, (q: Question) => q.id)
+            }, (q: Question): string =>
+              JSON.stringify([q.id, q.type, q.question, q.answer, q.analysis, q.options]))
           }
           .layoutWeight(1)
           .width('100%')
@@ -985,6 +1188,7 @@ export struct ImportPage {
       .justifyContent(FlexAlign.Start)
       .width('92%')
       .height('100%')
+      .padding({ top: this.sharedMode ? 8 : 0, bottom: this.sharedMode ? 12 : 0 })
 
       if (this.editingIndex >= 0) {
         Scroll() {

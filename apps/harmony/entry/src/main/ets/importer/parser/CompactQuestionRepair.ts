@@ -3,6 +3,7 @@
  * 紧凑排版只作为兜底候选：必须存在至少两个连续、可解释的选项标记。
  */
 import { markerRangesIn } from '../assets/QuestionImageMarker';
+import { isStructuredAnalysisLine } from './ParserUtils';
 import {
   isIndexInStringOrComment,
   looksLikeLeadingCodeOption,
@@ -57,7 +58,7 @@ export function hasCompactPattern(raw: string): boolean {
   if (raw.trim().length === 0) return false;
   return raw.split('\n').some((rawLine: string): boolean => {
     const line = rawLine.trim();
-    return line.length >= 4 && (
+    return line.length >= 4 && !isStructuredAnalysisLine(line) && (
       findBestCompactOptionRun(protectImageMarkers(line).text) !== null ||
       INLINE_ANSWER_REGEX.test(line) ||
       INLINE_ANALYSIS_REGEX.test(line)
@@ -66,7 +67,7 @@ export function hasCompactPattern(raw: string): boolean {
 }
 
 export function hasCompactOptionSequence(line: string): boolean {
-  if (line.trim().length === 0) return false;
+  if (line.trim().length === 0 || isStructuredAnalysisLine(line)) return false;
   return findBestCompactOptionRun(protectImageMarkers(line.trim()).text) !== null;
 }
 
@@ -76,7 +77,7 @@ export function compactOptionKeys(raw: string): string[] {
   const keys: string[] = [];
   for (const rawLine of raw.split('\n')) {
     const line = rawLine.trim();
-    if (line.length === 0) continue;
+    if (line.length === 0 || isStructuredAnalysisLine(line)) continue;
     const run = findBestCompactOptionRun(protectImageMarkers(line).text);
     if (run === null) continue;
     for (const marker of run) {
@@ -112,7 +113,7 @@ export function repair(raw: string): string {
 
 function repairLine(rawLine: string): string {
   const original = rawLine.replace(/\s+$/, '');
-  if (original.trim().length === 0) return original;
+  if (original.trim().length === 0 || isStructuredAnalysisLine(original)) return original;
 
   const protectedText = protectImageMarkers(original);
   const optionRun = findBestCompactOptionRun(protectedText.text);

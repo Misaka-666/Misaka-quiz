@@ -7,7 +7,7 @@ import { QuizRepository } from '../state/QuizRepository';
 import { StudyRecord, StudyQuestionResult, Option } from '../domain/Models';
 import { hasStructuredAnswers, expectedAnswerText, userAnswerText } from '../importer/model/MultiBlankSupport';
 import {
-  MisakaColors, PillButton, StatusChip, TypeBadge, InfoNotice,
+  MisakaColors, PillButton, StatusChip, TypeBadge, InfoNotice, OptionAnalysisText,
   formatShortTimestamp, formatClockSeconds, formatScoreValue
 } from './common/QuizWidgets';
 
@@ -217,10 +217,14 @@ struct RecordDetailPage {
         .fontWeight(FontWeight.Medium)
         .width('100%')
       ForEach(result.question.options, (option: Option) => {
-        Text(`${option.key}. ${option.text}`)
-          .fontSize(13)
-          .fontColor(MisakaColors.TEXT_SUB)
-          .width('100%')
+        Column({ space: 3 }) {
+          Text(`${option.key}. ${option.text}`)
+            .fontSize(13)
+            .fontColor(MisakaColors.TEXT)
+            .width('100%')
+          OptionAnalysisText({ reason: option.analysis })
+        }
+        .width('100%')
       }, (option: Option): string => option.key)
       Text(this.userAnswerDisplay(result))
         .fontSize(13)
@@ -237,7 +241,7 @@ struct RecordDetailPage {
           .width('100%')
       }
       if (result.question.analysis.trim().length > 0) {
-        Text(`解析：${result.question.analysis}`)
+        Text(`总解析：${result.question.analysis}`)
           .fontSize(13)
           .fontColor(MisakaColors.TEXT_SUB)
           .width('100%')

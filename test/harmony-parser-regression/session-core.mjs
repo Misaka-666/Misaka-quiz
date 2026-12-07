@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import { stripTypeScriptTypes } from 'node:module';
 
 const base = '../../apps/harmony/entry/src/main/ets';
-const { Question, QuestionType, Option, QuizBank, FavoriteQuestionEntry } = await import(new URL(`${base}/domain/Models.ts`, import.meta.url));
+const { Question, QuestionType, Option, QuizBank, FavoriteQuestionEntry, WrongStatus } = await import(new URL(`${base}/domain/Models.ts`, import.meta.url));
 const { evaluateQuestion, normalizeBlankAnswer, isAutoScoredQuestionType, parseQuickEditAnswer } = await import(new URL(`${base}/state/AnswerJudge.ts`, import.meta.url));
 const { JavaRandom, javaStringHashCode, practiceDisplayKey, practiceDisplayOptions, practiceAnswersForDisplay } = await import(new URL(`${base}/state/OptionShuffle.ts`, import.meta.url));
 const {
@@ -88,7 +88,10 @@ assert.deepEqual(parseQuickEditAnswer(' 任意长答案 ', QuestionType.SHORT, a
 assert.deepEqual(parseQuickEditAnswer('甲/乙', QuestionType.BLANK, abcdOptions), ['甲/乙'], '填空不按选项键过滤');
 
 
-const shuffleQ = single('sh-q', ['B'], [new Option('A', '1'), new Option('B', '2'), new Option('C', '3'), new Option('D', '4')]);
+const shuffleQ = single('sh-q', ['B'], [
+  new Option('A', '重复的选项', '原 A 的理由'), new Option('B', '2', '原 B 的理由'),
+  new Option('C', '重复的选项', '原 C 的理由'), new Option('D', '4', '原 D 的理由')
+]);
 const d1 = practiceDisplayOptions(shuffleQ, true, 12345, 'bank#sh-q');
 const d2 = practiceDisplayOptions(shuffleQ, true, 12345, 'bank#sh-q');
 assert.deepEqual(d1.map((o) => `${o.displayKey}:${o.originalKey}`), d2.map((o) => `${o.displayKey}:${o.originalKey}`), '同种子打乱稳定');
@@ -97,6 +100,12 @@ assert.ok(JSON.stringify(d1) !== JSON.stringify(d3) || practiceDisplayOptions(sh
 const dNo = practiceDisplayOptions(shuffleQ, false, 12345, 'bank#sh-q');
 assert.deepEqual(dNo.map((o) => o.originalKey), ['A', 'B', 'C', 'D'], '关闭打乱保持原序');
 assert.deepEqual(dNo.map((o) => o.displayKey), ['A', 'B', 'C', 'D'], '不打乱时展示键=原键');
+const moved = practiceDisplayOptions(shuffleQ, true, 3000, 'bank#sh-q');
+assert.deepEqual(practiceAnswersForDisplay(shuffleQ.answer, moved), ['D']);
+assert.equal(moved[3].text, '2');
+assert.equal(moved[3].analysis, '原 B 的理由');
+assert.deepEqual(moved.map(option => option.analysis), moved.map(option =>
+  shuffleQ.options.find(original => original.key === option.originalKey).analysis));
 
 // ---------- 会话流程 ----------
 const FIXED_NOW = 1750000000000;
@@ -340,6 +349,25 @@ assert.match(pageSource, /label: '查看解析'[\s\S]*?this\.submitCurrent\(fals
 
 console.log('session-core self-check: ALL PASS');
 
+{
+  const editableBank = new QuizBank('editable', '逐项解析');
+  editableBank.questions = [shuffleQ];
+  const host = new FakeHost(editableBank);
+  const practice = new PracticeSessionCore(host);
+  practice.start(bankPoolSources(editableBank, host.isSlashed), [QuestionType.SINGLE], false,
+    PRACTICE_MODE_INSTANT, 2, null, null);
+  const updated = single(shuffleQ.id, ['B'], shuffleQ.options.map(option =>
+    new Option(option.key, option.text, option.key === 'B' ? '更新后的理由' : option.analysis)));
+  updated.analysis = '总解析';
+  assert.ok(practice.updateCurrentQuestion(updated));
+  assert.deepEqual(editableBank.questions[0].options.map(option => option.analysis),
+    ['原 A 的理由', '更新后的理由', '原 C 的理由', '原 D 的理由']);
+  const resumed = new PracticeSessionCore(host);
+  assert.ok(resumed.restoreSnapshot(JSON.parse(JSON.stringify(practice.snapshot()))));
+  assert.deepEqual(resumed.currentQuestion().options, editableBank.questions[0].options);
+  assert.equal(resumed.currentQuestion().analysis, '总解析');
+}
+
 // 自动保存：模拟序列化、重启和续答，不得再次计分。
 {
   const h = new FakeHost(bank);
@@ -417,35 +445,36 @@ console.log('session-core self-check: ALL PASS');
   restored.previousQuestion();
   assert.deepEqual(restored.selectedAnswer, ['', 'y']);
 }
-// 收藏夹的筛选列表就是练习范围。随机只影响新会话的题序。
+// 收藏和错题使用当前筛选。题序和背题模式在第一次保存时就进入会话快照。
 {
   const favoritePage = readFileSync(new URL(`${base}/pages/FavoritePage.ets`, import.meta.url), 'utf8');
   const repository = readFileSync(new URL(`${base}/state/QuizRepository.ets`, import.meta.url), 'utf8');
   const filter = favoritePage.slice(favoritePage.indexOf('  private filtered('), favoritePage.indexOf('  private filterLabel('));
   const start = favoritePage.slice(favoritePage.indexOf('  private startPractice('), favoritePage.indexOf('  private isGroupExpanded('));
-  const repoStart = repository.slice(repository.indexOf('  startFavoritePractice('), repository.indexOf('  findStudyRecord('));
+  const wrongStart = repository.slice(repository.indexOf('  wrongBookPracticeEntries('), repository.indexOf('  removeFavoriteQuestion('));
+  const favoriteStart = repository.slice(repository.indexOf('  startFavoritePractice('), repository.indexOf('  findStudyRecord('));
   const sourceStart = repository.slice(repository.indexOf('  private startSourceEntryPractice('), repository.indexOf('  importWebBankJson('));
   const harness = stripTypeScriptTypes(`
     class FavoritePageHarness { ${filter} ${start} }
-    class FavoriteRepositoryHarness { ${repoStart} ${sourceStart} }
+    class SourceRepositoryHarness { ${wrongStart} ${favoriteStart} ${sourceStart} }
   `);
   let opens = 0;
-  const [FavoritePageHarness, FavoriteRepositoryHarness] = new Function(
-    'PracticeQuestionSource', 'ALL_QUESTION_TYPES', 'PRACTICE_MODE_INSTANT', 'router',
-    `${harness}; return [FavoritePageHarness, FavoriteRepositoryHarness];`
-  )(PracticeQuestionSource, ALL_QUESTION_TYPES, PRACTICE_MODE_INSTANT, { pushUrl: () => { opens += 1; } });
+  const [FavoritePageHarness, SourceRepositoryHarness] = new Function(
+    'PracticeQuestionSource', 'ALL_QUESTION_TYPES', 'PRACTICE_MODE_INSTANT', 'WrongStatus', 'router',
+    `${harness}; return [FavoritePageHarness, SourceRepositoryHarness];`
+  )(PracticeQuestionSource, ALL_QUESTION_TYPES, PRACTICE_MODE_INSTANT, WrongStatus, { pushUrl: () => { opens += 1; } });
   const h = new FakeHost(bank);
   const practice = new PracticeSessionCore(h);
-  const repo = new FavoriteRepositoryHarness();
+  const repo = new SourceRepositoryHarness();
   repo.practice = practice;
-  repo.settings = { resolvePreferredBatchGroupSize: () => 10 };
+  repo.settings = { resolvePreferredBatchGroupSize: () => 10, practiceReciteModeEnabled: false };
   repo.groupNameOfBank = (id) => id === bank.id ? '甲组' : '乙组';
   const entries = bank.questions.map((q) => new FavoriteQuestionEntry(bank.id, bank.name, q, FIXED_NOW));
   entries.push(new FavoriteQuestionEntry('b2', '另一个题库', bank.questions[0], FIXED_NOW));
   const favorite = new FavoritePageHarness();
   Object.assign(favorite, {
     repo, favorites: () => entries, groupNameOf: (entry) => repo.groupNameOfBank(entry.bankId),
-    favBankFilter: null, favGroupFilter: null, questionType: '', randomize: false
+    favBankFilter: null, favGroupFilter: null, questionType: '', randomize: false, reciteMode: false
   });
   assert.deepEqual(favorite.filtered(), entries, '全部题型保留填空和简答');
   favorite.favBankFilter = 'b2';
@@ -456,7 +485,11 @@ console.log('session-core self-check: ALL PASS');
   favorite.startPractice();
   assert.deepEqual(practice.questions.map(q => q.id), ['q1', 'q2', 'q3']);
   assert.equal(practice.sourceLabel, '收藏夹');
+  assert.equal(practice.reciteMode, false);
   favorite.randomize = true;
+  favorite.reciteMode = true;
+  let stored;
+  h.checkpoint = () => { stored = JSON.parse(JSON.stringify(practice.snapshot())); };
   const random = Math.random;
   try {
     Math.random = () => 0;
@@ -465,11 +498,26 @@ console.log('session-core self-check: ALL PASS');
     Math.random = random;
   }
   const restored = new PracticeSessionCore(h);
-  assert.ok(restored.restoreSnapshot(JSON.parse(JSON.stringify(practice.snapshot()))));
+  assert.ok(restored.restoreSnapshot(stored));
+  assert.equal(restored.reciteMode, true);
   assert.deepEqual(restored.questions.map(q => q.id), ['q2', 'q3', 'q1']);
+  assert.equal(repo.settings.practiceReciteModeEnabled, false);
   favorite.questionType = QuestionType.JUDGE;
   favorite.startPractice();
   assert.equal(opens, 2, '无匹配题时不进入练习');
+
+  const mastered = { bankId: bank.id, bankName: bank.name, question: bank.questions[0], status: WrongStatus.MASTERED };
+  repo.banks = [bank];
+  repo.isQuestionSlashed = h.isSlashed;
+  repo.todaySmartReviewEntries = () => [mastered];
+  assert.equal(repo.startWrongBookPractice([mastered], false, '错题本', false, false), false);
+  assert.ok(repo.startWrongBookPractice([mastered], true, '错题本', false, true));
+  assert.equal(stored.reciteMode, true);
+  assert.deepEqual(practice.questions, [mastered.question]);
+  assert.ok(repo.openWrongQuestion(mastered, true));
+  assert.equal(stored.reciteMode, true);
+  assert.ok(repo.startTodayWrongBookReview());
+  assert.equal(practice.reciteMode, null, '今日复习沿用原本的首页设置逻辑');
 }
 
 // AI @State 自行更新；禁止异步解析路径翻转整页 tick。
@@ -534,7 +582,7 @@ console.log('AI asynchronous view state: ALL PASS');
       QuestionType, practiceAnswersForDisplay, q => q.blankAnswers.length > 0);
   for (const type of [QuestionType.SINGLE, QuestionType.MULTIPLE]) {
     const q = single('display', type === QuestionType.SINGLE ? ['C'] : ['E', 'B', 'D'],
-      'ABCDE'.split('').map(key => new Option(key, `内容-${key}`)));
+      'ABCDE'.split('').map(key => new Option(key, key === 'A' || key === 'B' ? '相同文字' : `内容-${key}`, `理由-${key}`)));
     q.type = type;
     const original = JSON.stringify(q);
     const userAnswer = q.answer.slice().reverse();
@@ -545,6 +593,7 @@ console.log('AI asynchronous view state: ALL PASS');
         view.session = { lastResult: evaluateQuestion(q, userAnswer) };
         const expected = options.filter(option => q.answer.includes(option.originalKey)).map(option => option.displayKey);
         assert.equal(view.resultAnswerText(q, options), expected.join(' / '));
+        assert.deepEqual(options.map(option => option.analysis), options.map(option => `理由-${option.originalKey}`));
         assert.equal(view.resultUserAnswerText(q, options), `你的答案：${expected.join('、')}`);
         assert.equal(view.session.lastResult.correct, true);
         assert.deepEqual(view.session.lastResult.userAnswer, userAnswer);
@@ -553,6 +602,13 @@ console.log('AI asynchronous view state: ALL PASS');
         assert.equal(view.session.lastResult.correct, false);
         assert.equal(view.resultAnswerText(q, options), expected.join(' / '));
         assert.equal(view.resultUserAnswerText(q, options), `你的答案：${wrongOption.displayKey}`);
+        if (type === QuestionType.MULTIPLE) {
+          view.session.lastResult = evaluateQuestion(q, [q.answer[0], wrongOption.originalKey]);
+          assert.equal(view.session.lastResult.correct, false, '同时错选与漏选');
+          assert.equal(view.resultUserAnswerText(q, options),
+            `你的答案：${options.filter(option => view.session.lastResult.userAnswer.includes(option.originalKey))
+              .map(option => option.displayKey).join('、')}`);
+        }
         view.session.lastResult = null;
         assert.equal(view.resultAnswerText(q, options), expected.join(' / '), '背题使用同一映射');
         assert.equal(view.resultUserAnswerText(q, options), '未作答');

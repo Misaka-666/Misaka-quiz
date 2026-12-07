@@ -21,6 +21,7 @@ import {
   MisakaColors, PillButton, SmallChip, SettingToggleRow, InfoNotice, TYPE_COMPACT_LABELS, APP_VERSION_LABEL
 } from './common/QuizWidgets';
 import { ImportPage } from './ImportPage';
+import { notifySharePageReady } from '../importer/SharedQuestionImport';
 import {
   KEY_PRACTICE_RECITE_MODE_ENABLED, KEY_PRACTICE_OPTION_SHUFFLE_ENABLED, KEY_PRACTICE_SLASH_ENABLED,
   KEY_PRACTICE_QUICK_EDIT_ENABLED, KEY_SWIPE_NAVIGATION_ENABLED, KEY_PRACTICE_AUTO_SUBMIT_ENABLED,
@@ -313,6 +314,7 @@ struct Index {
       this.splashLaunched = true;
       this.startSplashIfNeeded();
     }
+    notifySharePageReady(this.getUIContext());
   }
 
   // ---------- Tab 内容 ----------

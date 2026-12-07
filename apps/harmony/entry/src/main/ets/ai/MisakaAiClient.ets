@@ -10,7 +10,7 @@ import { KEY_AI_THINKING_LEVEL } from '../state/AppSettings';
 import { http } from '@kit.NetworkKit';
 import { util } from '@kit.ArkTS';
 import { BusinessError } from '@kit.BasicServicesKit';
-import { Question } from '../domain/Models';
+import { Option, Question, QuestionType } from '../domain/Models';
 import {
   AiStreamCallback, AiReviewSuggestion, AiAnalysisSuggestion, AiSingleQuestionAnalysis,
   AiRefactorResult, AiBankAnalysis
@@ -105,7 +105,13 @@ export class MisakaAiClient {
     const content = await MisakaAiClient.requestStream(apiBaseUrl, apiKey, modelName,
       AI_SINGLE_QUESTION_ANALYSIS_SYSTEM_PROMPT, singleQuestionUserPayload(question, userAnswer),
       new AiStreamCallback(onReasoning, (): void => {}, (): void => {}), timeoutSeconds, 15);
-    return parseSingleQuestionAnalysis(content, question.id);
+    const optionKeys = question.type === QuestionType.SINGLE || question.type === QuestionType.MULTIPLE
+      ? question.options.map((option: Option): string => option.key.trim().toUpperCase()) : [];
+    const result = parseSingleQuestionAnalysis(content, question.id, optionKeys);
+    if (result.questionId !== question.id) {
+      throw new Error('AI 返回的解析与当前题目不匹配。');
+    }
+    return result;
   }
 
   static async freeAsk(apiBaseUrl: string, apiKey: string, modelName: string, question: Question,

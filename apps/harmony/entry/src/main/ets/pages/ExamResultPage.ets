@@ -4,9 +4,10 @@
  */
 import { router } from '@kit.ArkUI';
 import { QuizRepository } from '../state/QuizRepository';
-import { Question, StudyQuestionResult } from '../domain/Models';
+import { Question, QuestionType, StudyQuestionResult } from '../domain/Models';
 import { hasStructuredAnswers } from '../importer/model/MultiBlankSupport';
-import { MisakaColors, TypeBadge, PillButton, formatClockSeconds } from './common/QuizWidgets';
+import { PracticeDisplayOption, practiceAnswersForDisplay } from '../state/OptionShuffle';
+import { MisakaColors, TypeBadge, PillButton, formatClockSeconds, OptionAnalysisText } from './common/QuizWidgets';
 
 @Entry
 @Component
@@ -69,7 +70,7 @@ struct ExamResultPage {
             .borderRadius(16)
 
             ForEach(this.repo.exam.questions, (question: Question, index: number) => {
-              this.resultRow(question, index)
+              this.resultRow(question, index, this.repo.exam.displayOptionsAt(index))
             }, (question: Question, index: number): string => `res-${question.id}-${index}`)
 
             Column() {
@@ -93,7 +94,7 @@ struct ExamResultPage {
   }
 
   @Builder
-  resultRow(question: Question, index: number) {
+  resultRow(question: Question, index: number, options: PracticeDisplayOption[]) {
     Column({ space: 6 }) {
       Row({ space: 8 }) {
         Text(`${index + 1}`)
@@ -130,16 +131,32 @@ struct ExamResultPage {
         .maxLines(2)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
         .width('100%')
+      ForEach(options, (option: PracticeDisplayOption) => {
+        Column({ space: 3 }) {
+          Text(`${option.displayKey}. ${option.text}`)
+            .fontSize(13)
+            .fontColor(MisakaColors.TEXT)
+            .width('100%')
+          OptionAnalysisText({ reason: option.analysis })
+        }
+        .width('100%')
+      }, (option: PracticeDisplayOption): string => option.originalKey)
       if (this.resultAt(index) !== null) {
-        Text(`你的答案：${(this.resultAt(index) as StudyQuestionResult).userAnswer.length > 0 ? (this.resultAt(index) as StudyQuestionResult).userAnswer.join('、') : '未作答'}`)
+        Text(`你的答案：${this.userAnswer(question, index, options)}`)
           .fontSize(13)
           .fontColor(MisakaColors.TEXT_SUB)
           .width('100%')
       }
-      Text(`正确答案：${this.referenceAnswer(question)}`)
+      Text(`正确答案：${this.referenceAnswer(question, options)}`)
         .fontSize(13)
         .fontColor(MisakaColors.GREEN)
         .width('100%')
+      if (question.analysis.trim().length > 0) {
+        Text(`总解析：${question.analysis}`)
+          .fontSize(13)
+          .fontColor(MisakaColors.TEXT_SUB)
+          .width('100%')
+      }
     }
     .padding(12)
     .backgroundColor(MisakaColors.CARD)
@@ -148,11 +165,21 @@ struct ExamResultPage {
     .width('100%')
   }
 
-  private referenceAnswer(question: Question): string {
+  private displayedAnswers(question: Question, answers: string[], options: PracticeDisplayOption[]): string[] {
+    return question.type === QuestionType.SINGLE || question.type === QuestionType.MULTIPLE
+      ? practiceAnswersForDisplay(answers, options) : answers;
+  }
+
+  private userAnswer(question: Question, index: number, options: PracticeDisplayOption[]): string {
+    const answer = this.resultAt(index)?.userAnswer ?? [];
+    return answer.length > 0 ? this.displayedAnswers(question, answer, options).join('、') : '未作答';
+  }
+
+  private referenceAnswer(question: Question, options: PracticeDisplayOption[]): string {
     if (hasStructuredAnswers(question)) {
       const expected = question.blankAnswers.map((blanks: string[]): string => blanks[0]).join(' / ');
       return expected.length > 0 ? expected : '—';
     }
-    return question.answer.join(' / ').length > 0 ? question.answer.join(' / ') : '—';
+    return this.displayedAnswers(question, question.answer, options).join(' / ') || '—';
   }
 }

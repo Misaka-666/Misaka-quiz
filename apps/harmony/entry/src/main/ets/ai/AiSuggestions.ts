@@ -5,7 +5,7 @@
  */
 import { Question, QuestionType, Option } from '../domain/Models';
 import { cloneQuestion } from '../importer/model/MultiBlankSupport';
-import { AiReviewSuggestion } from './AiTypes';
+import { AiAnalysisSuggestion, AiReviewSuggestion } from './AiTypes';
 import { PracticeDisplayOption } from '../state/OptionShuffle';
 
 export function canApplyAiSuggestion(suggestion: AiReviewSuggestion): boolean {
@@ -163,7 +163,11 @@ export function applyAiReviewSuggestion(question: Question, suggestion: AiReview
     next.question = suggestion.suggestedQuestion ?? '';
   }
   if (suggestion.suggestedOptions.length > 0) {
-    next.options = suggestion.suggestedOptions.map((o: Option): Option => new Option(o.key, o.text));
+    next.options = suggestion.suggestedOptions.map((option: Option): Option => {
+      const original = question.options.find((candidate: Option): boolean =>
+        candidate.key.trim().toUpperCase() === option.key.trim().toUpperCase() && candidate.text === option.text);
+      return new Option(option.key, option.text, original?.analysis ?? '');
+    });
   } else if (next.type === QuestionType.JUDGE && next.options.length === 0) {
     next.options = defaultJudgeOptions();
   }
@@ -177,27 +181,52 @@ export function applyAiReviewSuggestion(question: Question, suggestion: AiReview
   return next;
 }
 
-/** 缺解析/解析过短判定（对齐 Android shouldApplyAiAnalysis） */
-export function shouldApplyAiAnalysis(question: Question): boolean {
+function hasMissingTotalAnalysis(question: Question): boolean {
   const clean = question.analysis.trim();
-  const missingOrShort = clean.length === 0 || clean.length < 20 || clean === '无' || clean === '暂无解析';
-  const subjectiveMissingAnswer = question.type === QuestionType.SHORT &&
-    question.answer.length === 0 && question.options.length === 0;
-  return missingOrShort || subjectiveMissingAnswer;
+  return clean.length === 0 || clean === '无' || clean === '暂无解析' ||
+    (question.type !== QuestionType.SINGLE && question.type !== QuestionType.MULTIPLE && clean.length < 20);
+}
+
+function needsReferenceAnswer(question: Question): boolean {
+  return question.type === QuestionType.SHORT && question.answer.length === 0 && question.options.length === 0;
+}
+
+export function shouldApplyAiAnalysis(question: Question): boolean {
+  return hasMissingTotalAnalysis(question) || needsReferenceAnswer(question) ||
+    ((question.type === QuestionType.SINGLE || question.type === QuestionType.MULTIPLE) &&
+      question.options.some((option: Option): boolean => option.analysis.trim().length === 0));
 }
 
 /** 解析建议写入（简答无答案题：参考作答同时进 answer 与 analysis）。返回副本。 */
-export function applyAiAnalysisSuggestion(question: Question, generatedAnalysis: string): Question {
-  const clean = generatedAnalysis.trim();
-  if (clean.length === 0) {
+export function applyAiAnalysisSuggestion(question: Question, suggestion: AiAnalysisSuggestion,
+  overwrite: boolean = false): Question {
+  if (question.id !== suggestion.questionId) {
+    return question;
+  }
+  const clean = suggestion.analysis.trim();
+  const fillTotal = clean.length > 0 &&
+    (overwrite || hasMissingTotalAnalysis(question) || needsReferenceAnswer(question));
+  const reasons = new Map<string, string>();
+  if (question.type === QuestionType.SINGLE || question.type === QuestionType.MULTIPLE) {
+    for (const option of question.options) {
+      const reason = suggestion.optionAnalysisForKey(option.key);
+      if (reason.length > 0 && (overwrite || option.analysis.trim().length === 0)) {
+        reasons.set(option.key, reason);
+      }
+    }
+  }
+  if (!fillTotal && reasons.size === 0) {
     return question;
   }
   const next = cloneQuestion(question);
-  if (question.type === QuestionType.SHORT && question.answer.length === 0 && question.options.length === 0) {
-    next.answer = [clean];
+  if (fillTotal) {
+    if (needsReferenceAnswer(question)) {
+      next.answer = [clean];
+    }
     next.analysis = clean;
-  } else {
-    next.analysis = clean;
+  }
+  for (const option of next.options) {
+    option.analysis = reasons.get(option.key) ?? option.analysis;
   }
   return next;
 }
@@ -226,7 +255,7 @@ export class AiDisplayQuestionResult {
 export function aiDisplayQuestionWithAnswer(question: Question, displayOptions: PracticeDisplayOption[],
   userAnswer: string[]): AiDisplayQuestionResult {
   const next = cloneQuestion(question);
-  next.options = displayOptions.map((o: PracticeDisplayOption): Option => new Option(o.displayKey, o.text));
+  next.options = displayOptions.map((o: PracticeDisplayOption): Option => new Option(o.displayKey, o.text, o.analysis));
   const remapKey = (original: string): string => {
     const lower = original.trim().toUpperCase();
     for (const option of displayOptions) {

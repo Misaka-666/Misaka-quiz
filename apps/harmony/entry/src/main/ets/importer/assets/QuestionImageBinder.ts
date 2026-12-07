@@ -91,7 +91,7 @@ export function attachImages(
   diagnostics.notes = result.diagnostics.notes.concat(
     [`图片导入：检测 ${images.length} 张，题目引用 ${boundCount} 次，唯一绑定 ${uniqueBound} 张。`]
   );
-  return new ImportResult(attached, result.strategyName, result.warnings.concat(imageWarnings), diagnostics);
+  return new ImportResult(attached, result.strategyName, result.warnings.concat(imageWarnings), diagnostics, result.bankName);
 }
 
 function markersInQuestion(question: Question): string[] {
@@ -104,6 +104,7 @@ function markersInQuestion(question: Question): string[] {
   addAll(question.question);
   for (const option of question.options) {
     addAll(option.text);
+    addAll(option.analysis);
   }
   addAll(question.analysis);
   return out;
@@ -112,7 +113,7 @@ function markersInQuestion(question: Question): string[] {
 function cleanQuestionMarkers(question: Question): Question {
   const copy = cloneQuestion(question);
   copy.question = cleanText(question.question);
-  copy.options = question.options.map((o: Option): Option => new Option(o.key, cleanText(o.text)));
+  copy.options = question.options.map((o: Option): Option => new Option(o.key, cleanText(o.text), cleanText(o.analysis)));
   copy.analysis = cleanText(question.analysis);
   return copy;
 }

@@ -40,16 +40,43 @@ export class AiReviewSuggestion {
   }
 }
 
+export class AiOptionAnalysis {
+  key: string;
+  analysis: string;
+  constructor(key: string, analysis: string) {
+    this.key = key;
+    this.analysis = analysis;
+  }
+}
+
+function analysisForKey(entries: AiOptionAnalysis[], key: string): string {
+  const normalizedKey = key.trim().toUpperCase();
+  let match = '';
+  for (const entry of entries) {
+    if (entry.key.trim().toUpperCase() === normalizedKey) {
+      if (match.length > 0) return '';
+      match = entry.analysis;
+    }
+  }
+  return match;
+}
+
 export class AiAnalysisSuggestion {
   questionId: string;
   analysis: string;
   needHumanReview: boolean;
   confidence: number;
-  constructor(questionId: string, analysis: string, needHumanReview: boolean, confidence: number) {
+  optionAnalyses: AiOptionAnalysis[];
+  constructor(questionId: string, analysis: string, needHumanReview: boolean, confidence: number,
+    optionAnalyses: AiOptionAnalysis[] = []) {
     this.questionId = questionId;
     this.analysis = analysis;
     this.needHumanReview = needHumanReview;
     this.confidence = confidence;
+    this.optionAnalyses = optionAnalyses;
+  }
+  optionAnalysisForKey(key: string): string {
+    return analysisForKey(this.optionAnalyses, key);
   }
 }
 
@@ -61,8 +88,10 @@ export class AiSingleQuestionAnalysis {
   confidence: string;
   needsReview: boolean;
   warning: string;
+  optionAnalyses: AiOptionAnalysis[];
   constructor(questionId: string, suggestedAnswer: string, matchesLocalAnswer: boolean | null,
-    analysis: string, confidence: string, needsReview: boolean, warning: string) {
+    analysis: string, confidence: string, needsReview: boolean, warning: string,
+    optionAnalyses: AiOptionAnalysis[] = []) {
     this.questionId = questionId;
     this.suggestedAnswer = suggestedAnswer;
     this.matchesLocalAnswer = matchesLocalAnswer;
@@ -70,6 +99,10 @@ export class AiSingleQuestionAnalysis {
     this.confidence = confidence;
     this.needsReview = needsReview;
     this.warning = warning;
+    this.optionAnalyses = optionAnalyses;
+  }
+  optionAnalysisForKey(key: string): string {
+    return analysisForKey(this.optionAnalyses, key);
   }
 }
 

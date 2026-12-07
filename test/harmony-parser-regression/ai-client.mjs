@@ -5,7 +5,8 @@ import assert from 'node:assert/strict';
 
 const base = '../../apps/harmony/entry/src/main/ets';
 const { Question, QuestionType, Option } = await import(new URL(`${base}/domain/Models.ts`, import.meta.url));
-const { AiStreamCallback, AiReviewSuggestion } = await import(new URL(`${base}/ai/AiTypes.ts`, import.meta.url));
+const { AiStreamCallback, AiReviewSuggestion, AiAnalysisSuggestion } =
+  await import(new URL(`${base}/ai/AiTypes.ts`, import.meta.url));
 const { AiSseAccumulator, appendAiReasoningPreview } = await import(new URL(`${base}/ai/AiSse.ts`, import.meta.url));
 const {
   validateAiConfig, normalizeChatEndpoint, formatAiHttpError, extractApiErrorMessage,
@@ -148,10 +149,16 @@ assert.match(formatAiHttpError(322, ''), /接口返回异常/);
 }
 
 {
-  const payload = JSON.parse(singleQuestionUserPayload(makeQ('q1', '题'), ['B']));
+  const question = makeQ('q1', '题');
+  question.options[1].analysis = '原解析';
+  const payload = JSON.parse(singleQuestionUserPayload(question, ['B']));
   assert.equal(payload.task, 'single_question_analysis');
   assert.equal(payload.question.questionId, 'q1');
   assert.deepEqual(payload.userAnswer, ['B']);
+  assert.equal(payload.question.options[1].analysis, '原解析');
+  assert.deepEqual(payload.outputFormat.optionAnalyses.map((item) => item.key), ['A']);
+  assert.deepEqual(JSON.parse(analysisUserPayload([question])).outputFormat.items[0].optionAnalyses,
+    payload.outputFormat.optionAnalyses);
   assert.match(payload.note, /不会自动修改题库/);
 }
 
@@ -262,16 +269,43 @@ assert.match(aiSuggestionApplySummary(s1), /题型→多选题、答案→AC/);
 assert.equal(shouldApplyAiAnalysis(makeQ('q1', 'x', QuestionType.SINGLE, ['A'], '')), true);
 assert.equal(shouldApplyAiAnalysis(makeQ('q1', 'x', QuestionType.SINGLE, ['A'], '短')), true, '<20 字算缺');
 assert.equal(shouldApplyAiAnalysis(makeQ('q1', 'x', QuestionType.SINGLE, ['A'], '无')), true);
-assert.equal(shouldApplyAiAnalysis(makeQ('q1', 'x', QuestionType.SINGLE, ['A'], '这是一条足够长的解析内容超过了二十个字符')), false);
+{
+  const q = makeQ('q1', 'x', QuestionType.SINGLE, ['A'], '已有总解析');
+  assert.equal(shouldApplyAiAnalysis(q), true, '有总解析，仍可补逐项理由');
+  q.options.forEach((option) => { option.analysis = '已有逐项理由'; });
+  assert.equal(shouldApplyAiAnalysis(q), false, '逐项理由与总解析均齐全');
+}
 {
   const subjective = makeQ('q1', '简答', QuestionType.SHORT, [], '');
   subjective.options = [];
   assert.equal(shouldApplyAiAnalysis(subjective), true, '简答无答案无选项也补');
-  const applied = applyAiAnalysisSuggestion(subjective, ' 参考作答内容 ');
+  const applied = applyAiAnalysisSuggestion(subjective, new AiAnalysisSuggestion('q1', ' 参考作答内容 ', false, 1));
   assert.deepEqual(applied.answer, ['参考作答内容'], '简答无答案 → 参考作答进 answer');
   assert.equal(applied.analysis, '参考作答内容');
-  const objective = applyAiAnalysisSuggestion(makeQ('q2', 'x', QuestionType.SINGLE, ['A'], ''), '解析 X');
+  const objective = applyAiAnalysisSuggestion(makeQ('q2', 'x', QuestionType.SINGLE, ['A'], ''),
+    new AiAnalysisSuggestion('q2', '解析 X', false, 1));
   assert.deepEqual(objective.answer, ['A'], '客观题答案不动');
+}
+
+{
+  const question = makeQ('q1', '多选题', QuestionType.MULTIPLE, ['A', 'B'], '已有总解析');
+  question.options[0].analysis = '保留 A 项';
+  question.options[1].text = question.options[0].text;
+  const [suggestion] = parseAnalysisSuggestions(JSON.stringify({ items: [{
+    questionId: 'q1', analysis: '', optionAnalyses: [
+      { key: 'z', analysis: '未知项' },
+      { key: ' b ', analysis: 'B 项新理由' },
+      { key: 'A', analysis: 'A 项新理由' },
+      { key: 'D', analysis: '冲突理由 1' },
+      { key: 'd', analysis: '冲突理由 2' }
+    ]
+  }] }));
+  const updated = applyAiAnalysisSuggestion(question, suggestion);
+  assert.deepEqual(updated.options.map((option) => option.analysis), ['保留 A 项', 'B 项新理由', '', '']);
+  assert.equal(updated.analysis, '已有总解析');
+  assert.deepEqual(updated.answer, ['A', 'B']);
+  assert.equal(question.options[1].analysis, '', '原题不因预览改变');
+  assert.equal(applyAiAnalysisSuggestion(question, suggestion, true).options[0].analysis, 'A 项新理由');
 }
 
 // ---------- 单题分析解析 ----------
@@ -296,6 +330,16 @@ assert.equal(shouldApplyAiAnalysis(makeQ('q1', 'x', QuestionType.SINGLE, ['A'], 
   const r3 = parseSingleQuestionAnalysis('{"matchesLocalAnswer":null,"suggestedAnswer":"","confidence":""}', 'fb');
   assert.equal(r3.suggestedAnswer, '无法判断');
   assert.equal(r3.confidence, 'MEDIUM');
+  const r4 = parseSingleQuestionAnalysis(JSON.stringify({
+    optionAnalyses: [
+      { key: 'D', analysis: '乱序后 D 项' },
+      { key: 'Z', analysis: '不存在的选项' },
+      { key: 'a', analysis: '乱序后 A 项' }
+    ]
+  }), 'fb', ['A', 'B', 'C', 'D']);
+  assert.equal(r4.analysis, '');
+  assert.deepEqual(['A', 'B', 'D'].map((key) => r4.optionAnalysisForKey(key)), ['乱序后 A 项', '', '乱序后 D 项']);
+  assert.equal(r4.optionAnalysisForKey('Z'), '');
 }
 
 // ---------- AI 重构解析 ----------
@@ -309,7 +353,9 @@ assert.equal(shouldApplyAiAnalysis(makeQ('q1', 'x', QuestionType.SINGLE, ['A'], 
 
   const direct = parseRefactorResult(JSON.stringify({ mode: 'direct_questions', questions: [
     { number: '1', type: '判断题', question: '判断一', answer: '正确' },
-    { number: '', type: '多选题', question: '多选一', options: [{ key: 'a', text: '甲' }, { key: '', text: '' }], answer: ['C', 'A'] },
+    { number: '', type: '多选题', question: '多选一', options: [
+      { key: 'a', text: '甲', analysis: '甲项理由' }, { key: '', text: '' }
+    ], answer: ['C', 'A'] },
     { type: 'blank', question: '多空一', blankAnswers: [['主1', '备1', '备2', '备3'], ['第二空']], answer: [] },
     { question: '  ', type: 'single' },
     { number: '5', type: '填空', question: '单空', answer: '文本答案' }
@@ -320,6 +366,7 @@ assert.equal(shouldApplyAiAnalysis(makeQ('q1', 'x', QuestionType.SINGLE, ['A'], 
   assert.deepEqual(judge.answer, ['正确'], '判断题答案保留原文（uppercase 不改中文，对齐 Android）');
   assert.equal(multi.number, '2', '缺号回退 index+1');
   assert.equal(multi.options.length, 1, 'key/text 全空选项丢弃');
+  assert.equal(multi.options[0].analysis, '甲项理由', 'AI 重构保留原有逐项解析');
   assert.deepEqual(multi.answer, ['C', 'A'], '多选答案大写保序不排序（排序只在核对采纳路径，对齐 Android）');
   assert.equal(blank.type, QuestionType.BLANK);
   assert.deepEqual(blank.blankAnswers[0], ['主1', '备1', '备2'], '每空备选最多 3 个去重');
@@ -358,12 +405,15 @@ assert.equal(shouldApplyAiAnalysis(makeQ('q1', 'x', QuestionType.SINGLE, ['A'], 
 
 {
   const q = makeQ('q1', '乱序题', QuestionType.MULTIPLE, ['A', 'C'], '解析');
+  q.options[1].analysis = '乙项原解析';
   const display = practiceDisplayOptions(q, true, 42, 'session-key');
   if (display.some((o) => o.displayKey !== o.originalKey)) {
     const view = aiDisplayQuestionWithAnswer(q, display, ['A', 'B']);
     for (let i = 0; i < display.length; i++) {
       assert.equal(view.question.options[i].key, display[i].displayKey, '选项字母=展示字母');
       assert.equal(view.question.options[i].text, display[i].text);
+      assert.equal(view.question.options[i].analysis,
+        q.options.find((option) => option.key === display[i].originalKey).analysis);
     }
     const remap = (k) => display.find((o) => o.originalKey === k).displayKey;
     assert.deepEqual(view.question.answer, ['A', 'C'].map(remap), '答案跟随重映射（保持原顺序）');
@@ -374,8 +424,8 @@ assert.equal(shouldApplyAiAnalysis(makeQ('q1', 'x', QuestionType.SINGLE, ['A'], 
     assert.deepEqual(view.question.answer, ['A', 'C']);
     assert.deepEqual(view.userAnswer, ['A']);
   }
-  const identity = aiDisplayQuestionWithAnswer(q, q.options.map((o, i) =>
-    ({ displayKey: o.key, originalKey: o.key, text: o.text })), ['B']);
+  const identity = aiDisplayQuestionWithAnswer(q, q.options.map((o) =>
+    ({ displayKey: o.key, originalKey: o.key, text: o.text, analysis: o.analysis })), ['B']);
   assert.deepEqual(identity.question.answer, ['A', 'C'], '未乱序时恒等');
 }
 

@@ -5,7 +5,7 @@ import { router } from '@kit.ArkUI';
 import { QuizRepository } from '../state/QuizRepository';
 import { Question, QuizBank, QuestionImage, Option } from '../domain/Models';
 import { hasStructuredAnswers } from '../importer/model/MultiBlankSupport';
-import { MisakaColors, TypeBadge, PillButton, InfoNotice } from './common/QuizWidgets';
+import { MisakaColors, TypeBadge, PillButton, InfoNotice, OptionAnalysisText } from './common/QuizWidgets';
 
 @Entry
 @Component
@@ -208,18 +208,23 @@ struct BankDetailPage {
             .fontWeight(FontWeight.Medium)
             .fontColor(question.answer.some((value): boolean => value.toUpperCase() === option.key.toUpperCase())
               ? MisakaColors.GREEN : MisakaColors.TEXT)
-          Text(option.text)
-            .fontSize(15)
-            .layoutWeight(1)
+          Column({ space: 4 }) {
+            Text(option.text)
+              .fontSize(15)
+              .width('100%')
+            OptionAnalysisText({ reason: option.analysis })
+          }
+          .layoutWeight(1)
         }
+        .alignItems(VerticalAlign.Top)
         .width('100%')
       }, (option: Option): string => `${question.id}-${option.key}`)
       Text(`答案：${this.referenceAnswer(question)}`)
         .fontSize(15)
         .fontColor(MisakaColors.GREEN)
         .width('100%')
-      if (question.analysis.length > 0) {
-        Text('解析')
+      if (question.analysis.trim().length > 0) {
+        Text('总解析')
           .fontSize(14)
           .fontWeight(FontWeight.Medium)
         Text(question.analysis)

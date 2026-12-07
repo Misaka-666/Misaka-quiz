@@ -27,9 +27,11 @@ export class WrongStatus {
 export class Option {
   key: string;
   text: string;
-  constructor(key: string, text: string) {
+  analysis: string;
+  constructor(key: string, text: string, analysis: string = '') {
     this.key = key;
     this.text = text;
+    this.analysis = analysis;
   }
 }
 
@@ -320,7 +322,11 @@ export function questionToJson(q: Question, registerAsset?: (image: QuestionImag
   }
   const options: Record<string, Object>[] = [];
   for (const o of q.options) {
-    options.push({ 'key': o.key, 'text': o.text } as Record<string, Object>);
+    const optionJson: Record<string, Object> = { 'key': o.key, 'text': o.text };
+    if (o.analysis.length > 0) {
+      optionJson['analysis'] = o.analysis;
+    }
+    options.push(optionJson);
   }
   json['options'] = options;
   json['answer'] = q.answer.slice();
@@ -499,7 +505,7 @@ export function parseQuestion(raw: Object): Question {
         const oj = item as Record<string, Object>;
         const key = optStr(oj, 'key');
         const text = firstNonBlank([optStr(oj, 'text'), optStr(oj, 'value'), optStr(oj, 'content'), optStr(oj, 'label')]);
-        options.push(new Option(key.length > 0 ? key : optionKeyForIndex(k), text));
+        options.push(new Option(key.length > 0 ? key : optionKeyForIndex(k), text, optStr(oj, 'analysis')));
       } else {
         const text = (typeof item === 'string' ? item : String(item)).trim();
         if (text.length > 0) {

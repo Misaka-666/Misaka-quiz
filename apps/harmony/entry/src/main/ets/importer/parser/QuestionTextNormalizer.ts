@@ -20,6 +20,8 @@ function normalizeFullWidthAscii(text: string): string {
 }
 
 function stripProfileHeaderBeforeQuestion(line: string): string {
+  // 表格行的制表符是列分隔符。开头的制表符表示第一列为空。
+  if (line.includes('\t')) return line;
   return line.replace(PROFILE_HEADER_MARKER, '').replace(/^\s+/, '');
 }
 
@@ -72,5 +74,5 @@ export function normalizeText(raw: string): string {
   return lines.join('\n')
     .replace(/ {2,}/g, ' ')
     .replace(/\n{3,}/g, '\n\n')
-    .trim();
+    .replace(/^[ \n]+|[ \n]+$/g, '');
 }

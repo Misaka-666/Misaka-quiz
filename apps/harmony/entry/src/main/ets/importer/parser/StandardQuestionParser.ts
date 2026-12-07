@@ -6,7 +6,7 @@ import { Question, QuestionType, Option } from '../../domain/Models';
 import { splitQuestionBlocks, QuestionBlock } from './QuestionBlockSplitter';
 import { extractLeadingTypeLabel } from './QuestionTypeLabelParser';
 import { containsMarker } from '../assets/QuestionImageMarker';
-import { isJudgeOptionPair, shouldInferJudgeFromBinaryOptions } from './ParserUtils';
+import { isJudgeOptionPair, shouldInferJudgeFromBinaryOptions, OPTION_ANALYSIS_LINE, TOTAL_ANALYSIS_LINE } from './ParserUtils';
 import { parseObjectiveAnswers, isJudgeAnswerText, isObjectiveAnswerText, parseTextAnswer } from './AnswerParser';
 import { isProtectedParenthesizedToken, hasUnprotectedEmptyParentheses, looksLikeLeadingCodeOption } from './CodeLikeTextGuard';
 import { hasCompactOptionSequence } from './CompactQuestionRepair';
@@ -139,13 +139,34 @@ export function parseStandardBlock(block: QuestionBlock): Question | null {
   const options: Option[] = [];
   const stemLines: string[] = [];
   const analysisLines: string[] = [];
+  const optionAnalyses = new Map<string, string[]>();
   const subjectiveAnswerLines: string[] = [];
   let answerText = '';
   let forcedType = block.forcedType;
   let inAnalysis = false;
   let inSubjectiveAnswer = false;
+  let structuredAnalysisLines: string[] | null = null;
 
   for (const rawLine of block.lines) {
+    const optionAnalysis = OPTION_ANALYSIS_LINE.exec(rawLine);
+    if (optionAnalysis !== null) {
+      const key = g(optionAnalysis, 1).toUpperCase();
+      structuredAnalysisLines = optionAnalyses.get(key) ?? [];
+      optionAnalyses.set(key, structuredAnalysisLines);
+      structuredAnalysisLines.push(g(optionAnalysis, 2).trim());
+      continue;
+    }
+    const totalAnalysis = TOTAL_ANALYSIS_LINE.exec(rawLine);
+    if (totalAnalysis !== null) {
+      structuredAnalysisLines = analysisLines;
+      analysisLines.push(g(totalAnalysis, 1).trim());
+      continue;
+    }
+    if (structuredAnalysisLines !== null) {
+      structuredAnalysisLines.push(rawLine.trim());
+      continue;
+    }
+
     const preparedLine = prepareQuestionLine(
       rawLine,
       stemLines.length === 0 && options.length === 0 && answerText.trim().length === 0 && subjectiveAnswerLines.length === 0
@@ -236,6 +257,18 @@ export function parseStandardBlock(block: QuestionBlock): Question | null {
   question.analysis = analysisLines.join('\n').trim();
   question.category = block.category;
   question.warnings = multiBlank.warnings;
+  if (type === QuestionType.SINGLE || type === QuestionType.MULTIPLE) {
+    for (const [key, reasonLines] of optionAnalyses.entries()) {
+      const analysis = reasonLines.join('\n').trim();
+      if (analysis.length === 0) continue;
+      const option = question.options.find((entry: Option): boolean => entry.key === key);
+      if (option !== undefined) {
+        option.analysis = analysis;
+      } else {
+        question.warnings.push(`无法匹配${key}项解析，请检查选项字母`);
+      }
+    }
+  }
   return question;
 }
 

@@ -24,6 +24,7 @@
 
 - 鸿蒙接续：`apps/harmony/entry/src/main/ets/state/ContinuationCodec.ts`（纯逻辑）、同目录 `ContinuationFiles.ets`（文件资产）和 `PracticeContinuation.ets`（系统生命周期）。接收页在 `pages/ContinuationPage.ets`。
 - 接续验证：`test/harmony-parser-regression/continuation.mjs`。使用规则和真机验收见 `docs/harmony/练习接续.md`。模拟器不能验证系统接续。
+- 鸿蒙系统分享导入：`entryability/EntryAbility.ets` 接收 Want，`importer/SharedQuestionImport.ets` 读取文件，`pages/SharedImportPage.ets` 复用 `ImportPage.ets`。
 
 ## 已核实的命令
 

@@ -1,6 +1,7 @@
 {
   "src": [
     "pages/Index",
+    "pages/SharedImportPage",
     "pages/ContinuationPage",
     "pages/PracticePage",
     "pages/ExamSetupPage",

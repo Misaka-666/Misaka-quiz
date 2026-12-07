@@ -7,7 +7,7 @@ import { QuizRepository } from '../state/QuizRepository';
 import { Question, QuestionType, QuestionImage } from '../domain/Models';
 import { hasStructuredAnswers } from '../importer/model/MultiBlankSupport';
 import { ExamSessionCore } from '../state/ExamSessionCore';
-import { practiceDisplayOptions, PracticeDisplayOption } from '../state/OptionShuffle';
+import { PracticeDisplayOption } from '../state/OptionShuffle';
 import {
   MisakaColors, TypeBadge, PillButton, ChoiceCard, formatClockSeconds
 } from './common/QuizWidgets';
@@ -31,24 +31,6 @@ struct ExamPage {
 
   private bump(): void {
     this.tick += 1;
-  }
-
-  private sessionKey(): string {
-    const question = this.exam.currentQuestion();
-    return question !== null ? `${question.id}#${this.exam.index}` : '';
-  }
-
-  private currentDisplayOptions(): PracticeDisplayOption[] {
-    const question = this.exam.currentQuestion();
-    if (question === null) {
-      return [];
-    }
-    const options = practiceDisplayOptions(question, this.exam.optionShuffleSessionEnabled,
-      this.exam.optionShuffleSeed, this.sessionKey());
-    if (options.length === 0 && question.type === QuestionType.JUDGE) {
-      return [new PracticeDisplayOption('A', 'A', '正确'), new PracticeDisplayOption('B', 'B', '错误')];
-    }
-    return options;
   }
 
   private isSelectedKey(option: PracticeDisplayOption): boolean {
@@ -212,7 +194,7 @@ struct ExamPage {
     Column({ space: 10 }) {
       if (question.type === QuestionType.SINGLE || question.type === QuestionType.MULTIPLE ||
         question.type === QuestionType.JUDGE) {
-        ForEach(this.currentDisplayOptions(), (option: PracticeDisplayOption) => {
+        ForEach(this.exam.displayOptionsAt(this.exam.index), (option: PracticeDisplayOption) => {
           ChoiceCard({ label: option.displayKey, text: option.text, selected: this.isSelectedKey(option), state: 'idle', fontSize: this.repo.settings.optionFontSizeSp(), lineHeight: this.repo.settings.optionLineHeightSp(), onTap: (): void => {
               this.onOptionTap(option);
             } })

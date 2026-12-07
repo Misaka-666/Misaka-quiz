@@ -8,7 +8,7 @@ import { score } from '../score/ImportStrategyScorer';
 import { validate } from '../validate/ImportValidator';
 import { normalizeText } from './QuestionTextNormalizer';
 import { hasAnswerSection, splitSections, parseAnswerSection } from './AnswerSectionParser';
-import { rewrite as rewriteSharedStem } from './SharedStemQuestionFallbackParser';
+import { rewrite as rewriteSharedStem, rewriteTypedChoiceGroups } from './SharedStemQuestionFallbackParser';
 import { parseStandardFirst } from './QuestionParser';
 import { parseExcelTable } from './ExcelQuestionTableParser';
 import { shouldTryFullPaper, parseFullPaper, looksLikeFullPaper } from './FullPaperFallbackStrategy';
@@ -17,6 +17,7 @@ import { parseAnswers, ParsedAnswerEntry } from './AnswerParser';
 import { splitQuestionBlocks } from './QuestionBlockSplitter';
 import { hasCompactOptionSequence } from './CompactQuestionRepair';
 import { cloneQuestion } from '../model/MultiBlankSupport';
+import { JsonImportPreview, parseStandaloneJsonPreview } from '../../state/BackupCodec';
 
 const PURE_FRONT_MATTER_FRAGMENT_REGEX = /^(?:[【\[]?\s*)?(?:绝密|密卷|注意事项(?:\s*[:：].*)?|说明\s*[:：]\s*(?:请|考试|答题|作答|时间|考生).*|请(?:认真|仔细)作答|请在规定时间内完成(?:答题|作答)|请将答案(?:填写|填涂|写在|写到).*|请用\s*2B.*|请勿.*|答题前.*|答题卡.*|考试时间\s*[:：].*|时间\s*[:：].*|在考试结束.*|考试结束.*|全部测验到此结束.*|祝各位考生.*|监考老师.*)(?:\s*[】\]])?$/i;
 const MISPARSED_CHOICE_CUE_REGEX = /(?:下列|以下|哪项|哪个|选择|选出|正确|错误|不正确|最合适|最符合)/;
@@ -54,27 +55,31 @@ class AnswerCandidateSource {
 }
 
 export function parseStandardText(raw: string): ImportResult {
+  const jsonResult = parseJsonQuestionBank(raw);
+  if (jsonResult !== null) return jsonResult;
   const normalized = normalizeText(raw);
+  const grouped = rewriteTypedChoiceGroups(normalized);
+  const prepared = grouped ?? normalized;
   const candidates: Candidate[] = [];
-  const hasSection = hasAnswerSection(normalized);
+  const hasSection = hasAnswerSection(prepared);
   const questionArea = hasSection
-    ? splitSections(normalized).questionArea
-    : normalized;
+    ? splitSections(prepared).questionArea
+    : prepared;
 
   const rewrittenQuestionArea = rewriteSharedStem(questionArea);
   const primaryQuestions = parseStandardFirst(rewrittenQuestionArea ?? questionArea);
   let primaryCandidate: Candidate;
   if (hasSection) {
-    const answerEntries = parseAnswerSection(normalized);
+    const answerEntries = parseAnswerSection(prepared);
     const merged = mergeAuto(primaryQuestions, answerEntries);
     primaryCandidate = buildCandidate(
-      buildPrimaryStrategyName(rewrittenQuestionArea !== null, true, merged.name),
+      buildPrimaryStrategyName(rewrittenQuestionArea !== null, true, merged.name, grouped !== null),
       merged.questions,
       merged.warnings
     );
   } else {
     primaryCandidate = buildCandidate(
-      buildPrimaryStrategyName(rewrittenQuestionArea !== null, false),
+      buildPrimaryStrategyName(rewrittenQuestionArea !== null, false, '', grouped !== null),
       primaryQuestions
     );
   }
@@ -87,14 +92,48 @@ export function parseStandardText(raw: string): ImportResult {
   if (tableCandidate !== null) candidates.push(tableCandidate);
 
   // 整卷兜底是否需要启动，必须依据答案合并前的题目结构判断。
-  const fullPaperCandidate = shouldTryFullPaper(normalized, primaryQuestions)
-    ? buildFullPaperCandidate(parseFullPaper(normalized), '整卷真题复杂兜底解析')
+  const fullPaperCandidate = shouldTryFullPaper(prepared, primaryQuestions)
+    ? buildFullPaperCandidate(parseFullPaper(prepared), '整卷真题复杂兜底解析')
     : null;
   if (fullPaperCandidate !== null) candidates.push(fullPaperCandidate);
 
-  const best = chooseBestCandidate(normalized, primaryCandidate, tableCandidate, fullPaperCandidate);
+  const best = chooseBestCandidate(prepared, primaryCandidate, tableCandidate, fullPaperCandidate);
 
   return buildResult(normalized, candidates, best);
+}
+
+function parseJsonQuestionBank(raw: string): ImportResult | null {
+  const text = raw.trim();
+  if (!text.startsWith('[') && !text.startsWith('{')) return null;
+  let preview: JsonImportPreview | null;
+  try {
+    preview = parseStandaloneJsonPreview(text, Date.now());
+  } catch (_err) {
+    // 文本题库也可能以 [单选题] 开头。
+    return null;
+  }
+  if (preview === null) return null;
+  if (preview.kind !== 'question_array' && preview.kind !== 'single_bank') {
+    const warning = new ImportWarning(WarningLevel.ERROR, null, '多题库和完整备份请从设置页导入');
+    return new ImportResult([], 'JSON 导入', [warning], new ImportDiagnostics());
+  }
+
+  const bank = preview.banks[0];
+  const reservedIds = new Set<string>(bank.questions.map((q: Question): string => q.id));
+  const usedIds = new Set<string>();
+  for (let index = 0; index < bank.questions.length; index++) {
+    const question = bank.questions[index];
+    if (question.number.trim().length === 0) question.number = String(index + 1);
+    if (question.id.trim().length === 0 || usedIds.has(question.id)) {
+      let id = `json-q-${index + 1}`;
+      while (reservedIds.has(id)) id += '-1';
+      question.id = id;
+      reservedIds.add(id);
+    }
+    usedIds.add(question.id);
+  }
+  const candidate = buildCandidate('JSON 题库解析', bank.questions);
+  return buildResult(text, [candidate], candidate, candidate.questions.length, bank.name);
 }
 
 export function parseDualText(questionText: string, answerText: string): ImportResult {
@@ -186,11 +225,15 @@ export function parseDualText(questionText: string, answerText: string): ImportR
 function buildPrimaryStrategyName(
   hasSharedStemRewrite: boolean,
   hasAnswerSection: boolean,
-  mergeName: string = ''
+  mergeName: string = '',
+  hasTypedChoiceGroupRewrite: boolean = false
 ): string {
-  const localFallback = hasSharedStemRewrite
-    ? '标准优先解析（单题紧凑修复 + 共用题干局部兜底）'
-    : '标准优先解析（单题紧凑修复）';
+  let localFallback = '标准优先解析（单题紧凑修复）';
+  if (hasTypedChoiceGroupRewrite) {
+    localFallback = '标准优先解析（单题紧凑修复 + 共用题组解析）';
+  } else if (hasSharedStemRewrite) {
+    localFallback = '标准优先解析（单题紧凑修复 + 共用题干局部兜底）';
+  }
   return hasAnswerSection ? `${localFallback} + 答案集中区识别/${mergeName}` : localFallback;
 }
 
@@ -422,18 +465,19 @@ function repairQuestionForDisplay(question: Question): Question {
   return question;
 }
 
-function buildResult(normalized: string, candidates: Candidate[], best: Candidate): ImportResult {
+function buildResult(normalized: string, candidates: Candidate[], best: Candidate,
+  blockCount: number = splitQuestionBlocks(normalized).length, bankName: string = ''): ImportResult {
   const finalWarnings = best.questions.length === 0 &&
     !best.warnings.some((w: ImportWarning): boolean => w.level === WarningLevel.ERROR)
     ? best.warnings.concat([new ImportWarning(WarningLevel.ERROR, null, '未识别到任何题目')])
     : best.warnings;
   const diagnostics = new ImportDiagnostics();
   diagnostics.normalizedLength = normalized.length;
-  diagnostics.blockCount = splitQuestionBlocks(normalized).length;
+  diagnostics.blockCount = blockCount;
   diagnostics.answeredCount = best.questions.filter((q: Question): boolean => q.answer.length > 0).length;
   diagnostics.candidateCount = candidates.length;
   diagnostics.notes = buildDiagnosticNotes(best, candidates);
-  return new ImportResult(best.questions, best.name, finalWarnings, diagnostics);
+  return new ImportResult(best.questions, best.name, finalWarnings, diagnostics, bankName);
 }
 
 function buildDiagnosticNotes(best: Candidate, candidates: Candidate[]): string[] {

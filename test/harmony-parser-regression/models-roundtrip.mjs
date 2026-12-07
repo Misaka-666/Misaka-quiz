@@ -14,7 +14,7 @@ const {
 // 1. 全字段 Question：序列化 → 解析 → 再序列化 幂等
 const q = new Question('q1', QuestionType.MULTIPLE, '下列哪些正确？');
 q.number = '3';
-q.options = [new Option('A', '选项一'), new Option('B', '选项二')];
+q.options = [new Option('A', '选项一', '选项一的解析'), new Option('B', '选项二')];
 q.answer = ['A', 'B'];
 q.blankAnswers = [['x'], ['y', 'z']];
 q.analysis = '解析文本';
@@ -32,9 +32,12 @@ const j1 = questionToJson(q);
 assert.equal(j1.score, 2.5);
 assert.equal(j1.blankAnswers.length, 2);
 assert.equal(j1.subject, '语文');
+assert.equal(j1.options[0].analysis, '选项一的解析');
+assert.equal('analysis' in j1.options[1], false);
 const back1 = parseQuestion(j1);
 assert.equal(back1.type, QuestionType.MULTIPLE);
 assert.deepEqual(back1.answer, ['A', 'B']);
+assert.deepEqual(back1.options.map(option => option.analysis), ['选项一的解析', '']);
 assert.deepEqual(back1.blankAnswers, [['x'], ['y', 'z']]);
 assert.deepEqual(back1.knowledgePoints, ['kp1', 'kp2']);
 assert.deepEqual(JSON.stringify(questionToJson(back1)), JSON.stringify(j1), 'roundtrip 不幂等');

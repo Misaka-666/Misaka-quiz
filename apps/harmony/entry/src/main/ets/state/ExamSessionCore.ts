@@ -7,6 +7,7 @@ import { hasStructuredAnswers, padUserAnswers, expectedAnswerText, isUserAnswerC
 import { QuestionCheckResult, evaluateQuestion, isAutoScoredQuestionType, resultToStudyQuestionResult } from './AnswerJudge';
 import { applyWrongAnswer, applyWrongRight } from './WrongBookOps';
 import { PracticeHost } from './PracticeSessionCore';
+import { practiceDisplayOptions, PracticeDisplayOption } from './OptionShuffle';
 
 export class ExamSummary {
   total: number;
@@ -79,6 +80,19 @@ export class ExamSessionCore {
 
   constructor(host: PracticeHost) {
     this.host = host;
+  }
+
+  displayOptionsAt(index: number): PracticeDisplayOption[] {
+    const question = this.questions[index];
+    if (question === undefined) {
+      return [];
+    }
+    const options = practiceDisplayOptions(question, this.optionShuffleSessionEnabled, this.optionShuffleSeed,
+      `${question.id}#${index}`);
+    if (options.length === 0 && question.type === QuestionType.JUDGE) {
+      return [new PracticeDisplayOption('A', 'A', '正确'), new PracticeDisplayOption('B', 'B', '错误')];
+    }
+    return options;
   }
 
   private activeBank(): QuizBank | null {

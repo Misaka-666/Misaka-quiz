@@ -8,7 +8,7 @@ import { QuestionSearchResult, searchQuestions } from '../state/QuestionSearch';
 import { Question, QuizBank, Option, DEFAULT_BANK_GROUP_NAME } from '../domain/Models';
 import { hasStructuredAnswers, expectedAnswerText } from '../importer/model/MultiBlankSupport';
 import {
-  MisakaColors, PillButton, StatusChip, typeLabel
+  MisakaColors, PillButton, StatusChip, typeLabel, OptionAnalysisText
 } from './common/QuizWidgets';
 
 class BankGroupEntry {
@@ -267,12 +267,16 @@ struct QuestionSearchPage {
       if (this.isExpanded(result)) {
         Divider().color(MisakaColors.BORDER)
         ForEach(result.question.options, (option: Option) => {
-          Text(`${option.key}. ${option.text}`)
-            .fontSize(13)
-            .width('100%')
+          Column({ space: 3 }) {
+            Text(`${option.key}. ${option.text}`)
+              .fontSize(13)
+              .width('100%')
+            OptionAnalysisText({ reason: option.analysis })
+          }
+          .width('100%')
         }, (option: Option): string => option.key)
         if (result.question.analysis.trim().length > 0) {
-          Text(`解析：${result.question.analysis}`)
+          Text(`总解析：${result.question.analysis}`)
             .fontSize(13)
             .fontColor(MisakaColors.TEXT_SUB)
             .width('100%')

@@ -4,6 +4,13 @@
  * 因此只使用 TS 与 ArkTS 的公共子集（显式类型、无 any、无动态对象）。
  */
 
+export const OPTION_ANALYSIS_LINE = /^\s*([A-Za-z])\s*项解析\s*[:：]\s*(.*)$/;
+export const TOTAL_ANALYSIS_LINE = /^\s*总解析\s*[:：]\s*(.*)$/;
+
+export function isStructuredAnalysisLine(line: string): boolean {
+  return OPTION_ANALYSIS_LINE.test(line) || TOTAL_ANALYSIS_LINE.test(line);
+}
+
 export function normalizeQuestionIndex(raw: string): string {
   const clean = raw.trim();
   if (clean.length > 0 && /^[0-9]+$/.test(clean)) return clean;

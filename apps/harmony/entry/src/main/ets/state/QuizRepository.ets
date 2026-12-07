@@ -415,19 +415,19 @@ export class QuizRepository {
 
   /** 错题练习（默认刷当前筛选）；sourceLabel 决定记录来源（错题本/今日复习） */
   startWrongBookPractice(entries: WrongQuestionEntry[], includeMastered: boolean, sourceLabel: string,
-    randomize: boolean = false): boolean {
+    randomize: boolean = false, reciteMode: boolean | null = null): boolean {
     const selected = this.wrongBookPracticeEntries(entries, includeMastered);
     return this.startSourceEntryPractice(selected.map((entry): PracticeQuestionSource =>
       new PracticeQuestionSource(entry.bankId, entry.bankName, this.groupNameOfBank(entry.bankId), entry.question)
-    ), sourceLabel, randomize);
+    ), sourceLabel, randomize, reciteMode);
   }
 
   startTodayWrongBookReview(): boolean {
     return this.startWrongBookPractice(this.todaySmartReviewEntries(), true, '今日复习');
   }
 
-  /** 打开单道错题即时练习（等价 Android openWrongQuestion） */
-  openWrongQuestion(entry: WrongQuestionEntry): boolean {
+  /** 打开单道错题。 */
+  openWrongQuestion(entry: WrongQuestionEntry, reciteMode: boolean | null = null): boolean {
     const bank = this.banks.find((item): boolean => item.id === entry.bankId);
     if (bank === undefined) {
       return false;
@@ -437,7 +437,7 @@ export class QuizRepository {
       return false;
     }
     return this.startSourceEntryPractice(
-      [new PracticeQuestionSource(bank.id, bank.name, bank.groupName, question)], '错题本');
+      [new PracticeQuestionSource(bank.id, bank.name, bank.groupName, question)], '错题本', false, reciteMode);
   }
 
   removeFavoriteQuestion(bankId: string, questionId: string): boolean {
@@ -451,10 +451,11 @@ export class QuizRepository {
     return false;
   }
 
-  startFavoritePractice(entries: FavoriteQuestionEntry[], randomize: boolean = false): boolean {
+  startFavoritePractice(entries: FavoriteQuestionEntry[], randomize: boolean = false,
+    reciteMode: boolean | null = null): boolean {
     return this.startSourceEntryPractice(entries.map((entry): PracticeQuestionSource =>
       new PracticeQuestionSource(entry.bankId, entry.bankName, this.groupNameOfBank(entry.bankId), entry.question)
-    ), '收藏夹', randomize);
+    ), '收藏夹', randomize, reciteMode);
   }
 
   findStudyRecord(recordId: string): StudyRecord | null {
@@ -482,7 +483,7 @@ export class QuizRepository {
 
   /** 收藏/错题会话启动公共路径：全部题型、即时判题、记录来源由 sourceLabel 决定 */
   private startSourceEntryPractice(items: PracticeQuestionSource[], sourceLabel: string,
-    randomize: boolean = false): boolean {
+    randomize: boolean, reciteMode: boolean | null): boolean {
     const seen = new Set<string>();
     const distinct: PracticeQuestionSource[] = [];
     for (const item of items) {
@@ -496,7 +497,7 @@ export class QuizRepository {
       return false;
     }
     return this.practice.start(distinct, ALL_QUESTION_TYPES.slice(), randomize, PRACTICE_MODE_INSTANT,
-      this.settings.resolvePreferredBatchGroupSize(), null, sourceLabel);
+      this.settings.resolvePreferredBatchGroupSize(), null, sourceLabel, reciteMode);
   }
 
   importWebBankJson(rawText: string, fallbackName: string): QuizBank | null {

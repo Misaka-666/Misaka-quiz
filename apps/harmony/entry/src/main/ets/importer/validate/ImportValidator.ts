@@ -77,7 +77,7 @@ function isImageChoiceQuestion(question: Question): boolean {
   if (question.images.length > 0) return true;
   if (containsMarker(question.question)) return true;
   if (containsMarker(question.analysis)) return true;
-  return question.options.some((o: Option): boolean => containsMarker(o.text));
+  return question.options.some((o: Option): boolean => containsMarker(o.text) || containsMarker(o.analysis));
 }
 
 function validateChoiceAnswer(question: Question, warnings: ImportWarning[]): void {

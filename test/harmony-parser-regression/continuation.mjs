@@ -35,7 +35,8 @@ function bank(id = 'bank') {
   const b = new models.QuizBank(id, '测试题库');
   for (let i = 0; i < 3; i++) {
     const q = new models.Question(`q${i}`, models.QuestionType.SINGLE, `题目 ${i}`);
-    q.options = [new models.Option('A', '甲'), new models.Option('B', '乙')]; q.answer = ['A']; b.questions.push(q);
+    q.options = [new models.Option('A', '甲', `题目 ${i} 的选项解析`), new models.Option('B', '乙')];
+    q.answer = ['A']; b.questions.push(q);
   }
   return b;
 }
@@ -59,6 +60,7 @@ await target.acceptContinuation(received(payload), identityFiles, () => true);
 assert.equal(target.savedPractices[0].sessionId, oldId);
 assert.deepEqual(target.practice.selectedAnswer, ['A']);
 assert.equal(target.practice.index, 1);
+assert.equal(target.practice.currentQuestion().options[0].analysis, '题目 1 的选项解析');
 assert.equal(target.wrongBook[0].wrongCount, source.wrongBook[0].wrongCount);
 assert.equal(target.practice.optionShuffleSeed, source.practice.optionShuffleSeed);
 await target.acceptContinuation(received(payload), identityFiles, () => true);
@@ -67,6 +69,7 @@ assert.equal(target.wrongBook[0].wrongCount, 1, '重复包不累加错题');
 const restart = new QuizRepository(); restart.init({ filesDir: 'target' });
 assert.equal(restart.savedPractices[0].sessionId, oldId);
 assert.equal(restart.practice.sessionId, payload.snapshot.sessionId);
+assert.equal(restart.practice.currentQuestion().options[0].analysis, '题目 1 的选项解析');
 assert.ok(restart.switchSavedPractice(0));
 assert.equal(restart.practice.sessionId, oldId);
 assert.ok(restart.switchSavedPractice(0));

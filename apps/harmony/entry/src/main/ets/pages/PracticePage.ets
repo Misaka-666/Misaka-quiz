@@ -17,7 +17,8 @@ import { AiSingleQuestionAnalysis, AiStreamCallback } from '../ai/AiTypes';
 import { aiDisplayQuestionWithAnswer, aiConfidenceLabel } from '../ai/AiSuggestions';
 import { appendAiReasoningPreview } from '../ai/AiSse';
 import {
-  MisakaColors, TypeBadge, PillButton, ChoiceCard, AnswerResultBlock, InfoNotice, StatusChip, AiReasoningLine
+  MisakaColors, TypeBadge, PillButton, ChoiceCard, AnswerResultBlock, InfoNotice, StatusChip, AiReasoningLine,
+  OptionAnalysisText
 } from './common/QuizWidgets';
 
 @Entry
@@ -34,6 +35,7 @@ struct PracticePage {
   @State editStem: string = '';
   @State editAnswer: string = '';
   @State editAnalysis: string = '';
+  @State editOptions: Option[] = [];
   @State completed: boolean = false;
   @State completedTotal: number = 0;
   @State completedCorrect: number = 0;
@@ -61,8 +63,8 @@ struct PracticePage {
   }
 
   /** 换题后清空 AI 单题分析/问 AI 状态（对齐 Android remember(currentSessionKey)） */
-  private resetAiIfQuestionChanged(): void {
-    if (this.aiStateKey !== this.sessionKey()) {
+  private resetAiIfQuestionChanged(force: boolean = false): void {
+    if (force || this.aiStateKey !== this.sessionKey()) {
       this.aiStateKey = this.sessionKey();
       this.aiRequestGeneration += 1;
       this.aiQuestionAnalysis = null;
@@ -80,6 +82,10 @@ struct PracticePage {
 
   private canShowAiPanels(): boolean {
     return this.repo.settings.aiSingleQuestionAnalysisEnabled && (this.isRecite() || this.isSubmittedNow());
+  }
+
+  private hasRevealedPracticeResult(): boolean {
+    return this.session.lastResult !== null && (this.session.mode !== PRACTICE_MODE_BATCH || this.session.batchSubmitted);
   }
 
   private runSingleQuestionAiAnalysis(): void {
@@ -426,7 +432,7 @@ struct PracticePage {
     updated.images = question.images;
     updated.score = question.score;
     updated.analysis = this.editAnalysis;
-    updated.options = question.options.map((option): Option => new Option(option.key, option.text));
+    updated.options = this.editOptions.slice();
     updated.blankAnswers = question.blankAnswers.map((blanks): string[] => blanks.slice());
     const rawAnswer = this.editAnswer.trim();
     if (rawAnswer.length === 0) {
@@ -439,6 +445,7 @@ struct PracticePage {
     }
     if (this.session.updateCurrentQuestion(updated)) {
       this.syncTextMirrors();
+      this.resetAiIfQuestionChanged(true);
     }
     this.showQuickEdit = false;
     this.bump();
@@ -753,6 +760,8 @@ struct PracticePage {
             this.editStem = question.question;
             this.editAnswer = question.answer.join('');
             this.editAnalysis = question.analysis;
+            this.editOptions = question.options.map((option: Option): Option =>
+              new Option(option.key, option.text, option.analysis));
             this.showQuickEdit = true;
           })
       }
@@ -774,7 +783,7 @@ struct PracticePage {
             this.stemBlock(question);
             this.answerArea(question, displayOptions);
             this.resultBlock(question, displayOptions);
-            this.aiPanel(question);
+            this.aiPanel(displayOptions);
           }
           .width('100%')
         }
@@ -785,7 +794,7 @@ struct PracticePage {
 
   /** M8：单题 AI 分析 + 问 AI（对齐 Android SingleQuestionAiAnalysisPanel/FreeAskPanel） */
   @Builder
-  aiPanel(_question: Question) {
+  aiPanel(displayOptions: PracticeDisplayOption[]) {
     if (this.canShowAiPanels()) {
       Column({ space: 10 }) {
         Row() {
@@ -833,11 +842,26 @@ struct PracticePage {
                 .fontColor(MisakaColors.RED)
                 .width('100%')
             }
-            Text(this.aiQuestionAnalysis.analysis)
-              .fontSize(14)
-              .lineHeight(22)
-              .fontColor(MisakaColors.TEXT_SUB)
-              .width('100%')
+            ForEach(displayOptions, (option: PracticeDisplayOption) => {
+              if (this.aiQuestionAnalysis !== null &&
+                this.aiQuestionAnalysis.optionAnalysisForKey(option.displayKey).length > 0) {
+                Column({ space: 3 }) {
+                  Text(`${option.displayKey}. ${option.text}`)
+                    .fontSize(14)
+                    .fontColor(MisakaColors.TEXT)
+                    .width('100%')
+                  OptionAnalysisText({ reason: this.aiQuestionAnalysis.optionAnalysisForKey(option.displayKey) })
+                }
+                .width('100%')
+              }
+            }, (option: PracticeDisplayOption): string => option.displayKey)
+            if (this.aiQuestionAnalysis.analysis.trim().length > 0) {
+              Text(`总解析：${this.aiQuestionAnalysis.analysis}`)
+                .fontSize(14)
+                .lineHeight(22)
+                .fontColor(MisakaColors.TEXT_SUB)
+                .width('100%')
+            }
             if (this.aiQuestionAnalysis.warning.length > 0) {
               Text(`提示：${this.aiQuestionAnalysis.warning}`)
                 .fontSize(12)
@@ -1011,6 +1035,7 @@ struct PracticePage {
           state: this.optionState(option, question, this.isSubmittedNow() || this.isRecite()),
           fontSize: this.repo.settings.optionFontSizeSp(),
           lineHeight: this.repo.settings.optionLineHeightSp(),
+          optionAnalysis: this.isRecite() || this.hasRevealedPracticeResult() ? option.analysis : '',
           onTap: (): void => {
             this.onOptionTap(option);
           }
@@ -1025,9 +1050,9 @@ struct PracticePage {
     if (this.isRecite()) {
       AnswerResultBlock({ showVerdict: false, title: '参考答案', body: this.resultAnswerText(question, displayOptions) })
       if (question.analysis.length > 0) {
-        AnswerResultBlock({ showVerdict: false, title: '解析', body: question.analysis })
+        AnswerResultBlock({ showVerdict: false, title: '总解析', body: question.analysis })
       }
-    } else if (this.session.lastResult !== null && !(this.session.mode === PRACTICE_MODE_BATCH && !this.session.batchSubmitted)) {
+    } else if (this.session.lastResult !== null && this.hasRevealedPracticeResult()) {
       AnswerResultBlock({
         correct: this.session.lastResult.correct,
         showVerdict: this.session.lastResult.autoScored,
@@ -1035,7 +1060,7 @@ struct PracticePage {
         body: this.resultUserAnswerText(question, displayOptions)
       })
       if (question.analysis.length > 0) {
-        AnswerResultBlock({ showVerdict: false, title: '解析', body: question.analysis })
+        AnswerResultBlock({ showVerdict: false, title: '总解析', body: question.analysis })
       }
     }
   }
@@ -1141,7 +1166,7 @@ struct PracticePage {
         }
         .width('100%')
       }
-      if (this.session.mode === PRACTICE_MODE_INSTANT && this.unsubmittedCount() > 0 &&
+      if (!this.isRecite() && this.session.mode === PRACTICE_MODE_INSTANT && this.unsubmittedCount() > 0 &&
         this.session.index >= this.session.questions.length - 1) {
         Row() {
           PillButton({
@@ -1216,10 +1241,26 @@ struct PracticePage {
           .onChange((value: string): void => {
             this.editAnswer = value;
           })
-        Text('解析')
+        if (this.currentQuestionType() === QuestionType.SINGLE || this.currentQuestionType() === QuestionType.MULTIPLE) {
+          ForEach(this.editOptions, (option: Option, index: number) => {
+            Column({ space: 4 }) {
+              Text(`${option.key}. ${option.text}`)
+                .fontSize(13)
+                .fontColor(MisakaColors.TEXT_SUB)
+                .width('100%')
+              TextArea({ text: option.analysis, placeholder: `${option.key} 项解析` })
+                .height(64)
+                .onChange((value: string): void => {
+                  this.editOptions[index] = new Option(option.key, option.text, value);
+                })
+            }
+            .width('100%')
+          }, (option: Option): string => option.key)
+        }
+        Text('总解析')
           .fontSize(13)
           .fontColor(MisakaColors.TEXT_SUB)
-        TextArea({ text: this.editAnalysis, placeholder: '解析' })
+        TextArea({ text: this.editAnalysis, placeholder: '总解析' })
           .height(80)
           .onChange((value: string): void => {
             this.editAnalysis = value;

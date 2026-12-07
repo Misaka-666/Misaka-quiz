@@ -41,10 +41,13 @@ export class ImportResult {
   strategyName: string;
   warnings: ImportWarning[];
   diagnostics: ImportDiagnostics;
-  constructor(questions: Question[], strategyName: string, warnings: ImportWarning[], diagnostics: ImportDiagnostics) {
+  bankName: string;
+  constructor(questions: Question[], strategyName: string, warnings: ImportWarning[], diagnostics: ImportDiagnostics,
+    bankName: string = '') {
     this.questions = questions;
     this.strategyName = strategyName;
     this.warnings = warnings;
     this.diagnostics = diagnostics;
+    this.bankName = bankName;
   }
 }

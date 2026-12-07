@@ -266,7 +266,8 @@ export class PracticeSessionCore {
     practiceMode: string,
     batchGroupSize: number,
     sessionScopeType: string | null,
-    sessionScopeName: string | null
+    sessionScopeName: string | null,
+    reciteMode: boolean | null = null
   ): boolean {
     const selectedTypes = allowedTypes.length > 0 ? allowedTypes : OBJECTIVE_QUESTION_TYPES;
     const filteredItems: PracticeQuestionSource[] = [];
@@ -282,7 +283,7 @@ export class PracticeSessionCore {
     const selectedItems = randomize ? shuffled(filteredItems).slice(0, count) : filteredItems.slice(0, count);
     this.sessionId = newPracticeId();
     this.transferred = false;
-    this.reciteMode = null;
+    this.reciteMode = reciteMode;
     this.shuffleEnabled = null;
     this.questions = selectedItems.map((item): Question => item.question);
     this.questionSessionKeys = buildSessionKeys(selectedItems);

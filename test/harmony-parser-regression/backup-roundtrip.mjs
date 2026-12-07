@@ -36,6 +36,7 @@ bank1.questions = [
   q('q2', 'TCP 三次握手', ['B']),
   (() => { const iq = q('q3', '看图题（图片题）', ['A']); iq.images = [img1]; return iq; })()
 ];
+bank1.questions[0].options[0].analysis = '选项甲的解析';
 const bank2 = new QuizBank('b2', 'C2 题库', '分组X');
 bank2.questions = [q('q1', '同 ID 跨库题', ['B'])];
 
@@ -102,6 +103,8 @@ assert.equal(outcome.wrongBook[0].wrongCount, 3);
 assert.equal(outcome.wrongBook[0].nextReviewAt, NOW + 86400000);
 // 错题题目引用映射到新库中的题目对象（同 id）
 assert.equal(outcome.wrongBook[0].question === nb1.questions[0], true, '错题题目应指向新库题目');
+assert.equal(nb1.questions[0].options[0].analysis, '选项甲的解析');
+assert.equal(outcome.records[0].questionResults[0].question.options[0].analysis, '选项甲的解析');
 assert.equal(outcome.favorites[0].bankId, nb2.id);
 assert.equal(outcome.records[0].bankId, nb1.id);
 assert.equal(outcome.records[0].questionResults[0].sourceBankId, nb1.id);

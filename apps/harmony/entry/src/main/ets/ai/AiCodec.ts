@@ -7,7 +7,7 @@
 import { Question, QuestionType, Option } from '../domain/Models';
 import { compatibilityAnswer } from '../importer/model/MultiBlankSupport';
 import {
-  AiReviewSuggestion, AiAnalysisSuggestion, AiSingleQuestionAnalysis, AiRefactorResult,
+  AiReviewSuggestion, AiAnalysisSuggestion, AiSingleQuestionAnalysis, AiOptionAnalysis, AiRefactorResult,
   AiBankAnalysis, AiBankCluster, AiConfusingPair, AiProgression, AiEntityKnowledge, AiEntityAppearance
 } from './AiTypes';
 import { AI_BANK_ANALYSIS_SYSTEM_PROMPT } from './AiPrompts';
@@ -201,6 +201,9 @@ export function questionsToJsonPayload(questions: Question[]): Object[] {
       const o: Record<string, Object> = {};
       o['key'] = option.key;
       o['text'] = option.text;
+      if (option.analysis.length > 0) {
+        o['analysis'] = option.analysis;
+      }
       options.push(o);
     }
     const answers: Object[] = [];
@@ -272,6 +275,9 @@ function freeAskQuestionContext(question: Question): Record<string, Object> {
     const o: Record<string, Object> = {};
     o['key'] = option.key;
     o['text'] = option.text;
+    if (option.analysis.length > 0) {
+      o['analysis'] = option.analysis;
+    }
     options.push(o);
   }
   context['options'] = options;
@@ -366,10 +372,18 @@ function reviewOutputContract(): Object {
   return contract;
 }
 
+function optionAnalysesOutputContract(): Object[] {
+  const option: Record<string, Object> = {};
+  option['key'] = 'A';
+  option['analysis'] = '选项成立或不成立的理由';
+  return [option];
+}
+
 function analysisOutputContract(): Object {
   const item: Record<string, Object> = {};
   item['questionId'] = '题目ID';
-  item['analysis'] = '生成的解析内容；简答/面试题可返回参考作答或答题思路';
+  item['analysis'] = '总解析；简答/面试题可返回参考作答或答题思路';
+  item['optionAnalyses'] = optionAnalysesOutputContract();
   item['needHumanReview'] = false;
   item['confidence'] = 0.86;
   const contract: Record<string, Object> = {};
@@ -382,7 +396,8 @@ function singleQuestionAnalysisOutputContract(): Object {
   item['questionId'] = '题目ID';
   item['suggestedAnswer'] = 'AI 独立判断的参考答案';
   item['matchesLocalAnswer'] = true;
-  item['analysis'] = 'AI 解析、排除依据或简答题参考要点';
+  item['analysis'] = '总解析，含本次作答反馈';
+  item['optionAnalyses'] = optionAnalysesOutputContract();
   item['confidence'] = 'HIGH / MEDIUM / LOW';
   item['needsReview'] = false;
   item['warning'] = '不确定或疑似题库答案异常时填写；否则为空';
@@ -397,6 +412,7 @@ function refactorOutputContract(): Object {
   const option: Record<string, Object> = {};
   option['key'] = 'A';
   option['text'] = '选项文本';
+  option['analysis'] = '原文中的该项解析；没有可为空';
   question['options'] = [option];
   question['answer'] = ['A'];
   question['blankAnswers'] = [['第1空主答案', '第1空备选答案']];
@@ -542,16 +558,35 @@ export function parseAnalysisSuggestions(content: string): AiAnalysisSuggestion[
       continue;
     }
     const questionId = optStr(item, 'questionId');
-    const analysis = optStr(item, 'analysis');
-    if (questionId.trim().length > 0 && analysis.trim().length > 0) {
+    const analysis = optStr(item, 'analysis').trim();
+    const optionAnalyses = readOptionAnalyses(item);
+    if (questionId.trim().length > 0 && (analysis.length > 0 || optionAnalyses.length > 0)) {
       out.push(new AiAnalysisSuggestion(questionId, analysis,
-        optBool(item, 'needHumanReview', false), optDouble(item, 'confidence')));
+        optBool(item, 'needHumanReview', false), optDouble(item, 'confidence'), optionAnalyses));
     }
   }
   return out;
 }
 
-export function parseSingleQuestionAnalysis(content: string, fallbackQuestionId: string): AiSingleQuestionAnalysis {
+function readOptionAnalyses(item: Record<string, Object>): AiOptionAnalysis[] {
+  const entries = optArray(item, 'optionAnalyses') ?? [];
+  const analyses: AiOptionAnalysis[] = [];
+  for (const raw of entries) {
+    const option = asRecord(raw);
+    if (option === null || typeof option['key'] !== 'string' || typeof option['analysis'] !== 'string') {
+      continue;
+    }
+    const key = optStr(option, 'key').trim().toUpperCase();
+    const analysis = optStr(option, 'analysis').trim();
+    if (key.length > 0 && analysis.length > 0) {
+      analyses.push(new AiOptionAnalysis(key, analysis));
+    }
+  }
+  return analyses;
+}
+
+export function parseSingleQuestionAnalysis(content: string, fallbackQuestionId: string,
+  optionKeys: string[] | null = null): AiSingleQuestionAnalysis {
   const root = parseRootObject(content);
   const answerJson = optArray(root, 'suggestedAnswer');
   let suggestedAnswer: string;
@@ -580,14 +615,16 @@ export function parseSingleQuestionAnalysis(content: string, fallbackQuestionId:
     questionId = fallbackQuestionId;
   }
   const analysis = optStr(root, 'analysis').trim();
+  const optionAnalyses = readOptionAnalyses(root).filter((entry: AiOptionAnalysis): boolean =>
+    optionKeys === null || optionKeys.includes(entry.key));
   return new AiSingleQuestionAnalysis(
     questionId,
     suggestedAnswer.trim().length > 0 ? suggestedAnswer.trim() : '无法判断',
     matchesLocalAnswer,
-    analysis.length > 0 ? analysis : 'AI 未返回有效解析。',
+    analysis.length > 0 || optionAnalyses.length > 0 ? analysis : 'AI 未返回有效解析。',
     confidence,
     optBool(root, 'needsReview', confidence === 'LOW'),
-    optStr(root, 'warning').trim());
+    optStr(root, 'warning').trim(), optionAnalyses);
 }
 
 function parseAiQuestionType(value: string): string {
@@ -643,7 +680,7 @@ export function parseRefactorResult(content: string): AiRefactorResult {
           const key = optStr(option, 'key').trim().toUpperCase();
           const text = optStr(option, 'text').trim();
           if (key.length > 0 || text.length > 0) {
-            options.push(new Option(key, text));
+            options.push(new Option(key, text, optStr(option, 'analysis').trim()));
           }
         }
       }

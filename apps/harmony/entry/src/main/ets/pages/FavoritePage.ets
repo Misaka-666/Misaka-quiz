@@ -4,10 +4,11 @@
 import { router } from '@kit.ArkUI';
 import { QuizRepository } from '../state/QuizRepository';
 import { ALL_QUESTION_TYPES } from '../state/PracticeSessionCore';
-import { FavoriteQuestionEntry, Question, QuizBank, DEFAULT_BANK_GROUP_NAME } from '../domain/Models';
+import { FavoriteQuestionEntry, Option, Question, QuizBank, DEFAULT_BANK_GROUP_NAME } from '../domain/Models';
 import { hasStructuredAnswers, expectedAnswerText } from '../importer/model/MultiBlankSupport';
 import {
-  MisakaColors, PillButton, SmallChip, StatusChip, TypeBadge, TYPE_COMPACT_LABELS, formatShortTimestamp
+  MisakaColors, PillButton, SettingToggleRow, SmallChip, StatusChip, TypeBadge, TYPE_COMPACT_LABELS, formatShortTimestamp,
+  OptionAnalysisText
 } from './common/QuizWidgets';
 
 const FAVORITE_QUESTION_TYPES: string[] = [''].concat(ALL_QUESTION_TYPES);
@@ -32,6 +33,7 @@ struct FavoritePage {
   @State favBankFilter: string | null = null;
   @State questionType: string = '';
   @State randomize: boolean = false;
+  @State reciteMode: boolean = this.repo.settings.practiceReciteModeEnabled;
   @State showGroupSheet: boolean = false;
   @State expandedGroups: string[] = [];
 
@@ -113,7 +115,7 @@ struct FavoritePage {
   }
 
   private startPractice(): void {
-    if (this.repo.startFavoritePractice(this.filtered(), this.randomize)) {
+    if (this.repo.startFavoritePractice(this.filtered(), this.randomize, this.reciteMode)) {
       router.pushUrl({ url: 'pages/PracticePage' });
     }
   }
@@ -231,8 +233,12 @@ struct FavoritePage {
             } })
           }
           .width('100%')
+          SettingToggleRow({ title: '背题模式', subtitle: '直接看答案和解析', value: this.reciteMode, onToggle: (): void => {
+            this.reciteMode = !this.reciteMode;
+          } })
           Row({ space: 10 }) {
-            PillButton({ label: '练习收藏题', primary: true, isEnabled: this.filtered().length > 0, grow: true, onTap: (): void => {
+            PillButton({ label: this.reciteMode ? '背收藏题' : '练习收藏题', primary: true,
+              isEnabled: this.filtered().length > 0, grow: true, onTap: (): void => {
               this.startPractice();
             } })
             PillButton({ label: '返回', primary: false, isEnabled: true, grow: true, onTap: (): void => {
@@ -291,8 +297,20 @@ struct FavoritePage {
         .fontSize(13)
         .fontColor(MisakaColors.TEXT_SUB)
         .width('100%')
+      if (entry.question.options.some((option: Option): boolean => option.analysis.trim().length > 0)) {
+        ForEach(entry.question.options, (option: Option) => {
+          Column({ space: 3 }) {
+            Text(`${option.key}. ${option.text}`)
+              .fontSize(13)
+              .fontColor(MisakaColors.TEXT)
+              .width('100%')
+            OptionAnalysisText({ reason: option.analysis })
+          }
+          .width('100%')
+        }, (option: Option): string => option.key)
+      }
       if (entry.question.analysis.trim().length > 0) {
-        Text(`解析：${entry.question.analysis}`)
+        Text(`总解析：${entry.question.analysis}`)
           .fontSize(12)
           .fontColor(MisakaColors.TEXT_SUB)
           .width('100%')

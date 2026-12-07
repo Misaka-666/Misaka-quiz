@@ -84,10 +84,12 @@ export class PracticeDisplayOption {
   displayKey: string;
   originalKey: string;
   text: string;
-  constructor(displayKey: string, originalKey: string, text: string) {
+  analysis: string;
+  constructor(displayKey: string, originalKey: string, text: string, analysis: string = '') {
     this.displayKey = displayKey;
     this.originalKey = originalKey;
     this.text = text;
+    this.analysis = analysis;
   }
 }
 
@@ -125,7 +127,8 @@ export function practiceDisplayOptions(
   const result: PracticeDisplayOption[] = [];
   for (let i = 0; i < ordered.length; i++) {
     const option = ordered[i];
-    result.push(new PracticeDisplayOption(canShuffle ? practiceDisplayKey(i) : option.key, option.key, option.text));
+    result.push(new PracticeDisplayOption(
+      canShuffle ? practiceDisplayKey(i) : option.key, option.key, option.text, option.analysis));
   }
   return result;
 }

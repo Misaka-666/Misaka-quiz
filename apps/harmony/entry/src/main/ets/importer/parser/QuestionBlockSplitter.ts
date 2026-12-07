@@ -3,7 +3,7 @@
  * 正则从 Kotlin 原始字符串逐字拷贝；Kotlin \uXXXX 在 JS 正则中语义一致。
  */
 import { QuestionType } from '../../domain/Models';
-import { normalizeQuestionIndex } from './ParserUtils';
+import { isStructuredAnalysisLine, normalizeQuestionIndex } from './ParserUtils';
 import { extractLeadingTypeLabel } from './QuestionTypeLabelParser';
 import { parseSectionTitle, isSectionHeading } from './SectionTitleParser';
 import {
@@ -117,6 +117,7 @@ export function splitQuestionBlocks(
   let sequence = 0;
   let skippingGlobalAnswerSection = false;
   let skippingMaterialIntro = false;
+  let currentHasStructuredAnalysis = false;
 
   const flush = (): void => {
     if (currentNumber === null) return;
@@ -129,12 +130,20 @@ export function splitQuestionBlocks(
     currentNumber = null;
     currentLines = [];
     currentForcedType = currentSectionForcedType;
+    currentHasStructuredAnalysis = false;
   };
 
   const sourceLines = text.split('\n');
   for (let lineIndex = 0; lineIndex < sourceLines.length; lineIndex++) {
     const line = sourceLines[lineIndex].trim();
     if (line.length === 0) continue;
+    if (isStructuredAnalysisLine(line)) {
+      if (currentNumber !== null) {
+        currentLines.push(line);
+        currentHasStructuredAnalysis = true;
+      }
+      continue;
+    }
     if (currentNumber === null && isPureFrontMatterLine(line)) continue;
     if (isMaterialIntroLine(line)) {
       flush();
@@ -201,7 +210,7 @@ export function splitQuestionBlocks(
       continue;
     }
 
-    if (allowUnnumbered && shouldStartNextSyntheticBlock(currentLines, line)) {
+    if (allowUnnumbered && !currentHasStructuredAnalysis && shouldStartNextSyntheticBlock(currentLines, line)) {
       const parentNumber = currentNumber;
       flush();
       syntheticNumber += 1;

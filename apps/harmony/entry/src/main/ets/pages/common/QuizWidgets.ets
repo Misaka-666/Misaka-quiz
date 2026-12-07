@@ -33,7 +33,7 @@ export const TYPE_LABELS: Record<string, string> = {
 };
 
 /** 应用版本标签（与 AppScope/app.json5 versionName 同步 bump） */
-export const APP_VERSION_LABEL = 'v0.9.21-harmony';
+export const APP_VERSION_LABEL = 'v0.9.26-harmony';
 
 export const TYPE_COMPACT_LABELS: Record<string, string> = {
   'SINGLE': '单选', 'MULTIPLE': '多选', 'JUDGE': '判断', 'BLANK': '填空', 'SHORT': '简答'
@@ -184,6 +184,7 @@ export struct ChoiceCard {
   @Prop state: string;
   @Prop fontSize: number;
   @Prop lineHeight: number;
+  @Prop optionAnalysis: string = '';
   onTap: () => void = (): void => {};
 
   private bgTone(): ResourceColor {
@@ -252,11 +253,15 @@ export struct ChoiceCard {
         .width(32)
         .height(32)
         .textAlign(TextAlign.Center)
-      Text(this.text.length > 0 ? this.text : '（空）')
-        .fontSize(this.fontSize)
-        .lineHeight(this.lineHeight)
-        .fontColor(MisakaColors.TEXT)
-        .layoutWeight(1)
+      Column({ space: 5 }) {
+        Text(this.text.length > 0 ? this.text : '（空）')
+          .fontSize(this.fontSize)
+          .lineHeight(this.lineHeight)
+          .fontColor(MisakaColors.TEXT)
+          .width('100%')
+        OptionAnalysisText({ reason: this.optionAnalysis })
+      }
+      .layoutWeight(1)
     }
     .alignItems(VerticalAlign.Top)
     .padding(12)
@@ -266,6 +271,21 @@ export struct ChoiceCard {
     .onClick((): void => {
       this.onTap();
     })
+  }
+}
+
+@Component
+export struct OptionAnalysisText {
+  @Prop reason: string = '';
+
+  build() {
+    if (this.reason.trim().length > 0) {
+      Text(this.reason)
+        .fontSize(13)
+        .lineHeight(20)
+        .fontColor(MisakaColors.TEXT_SUB)
+        .width('100%')
+    }
   }
 }
 
