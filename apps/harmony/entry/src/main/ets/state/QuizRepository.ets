@@ -3,6 +3,10 @@ import {
   retainLocalPractices, newPracticeId
 } from './ContinuationCodec';
 import { ContinuationFiles, ReceivedContinuation } from './ContinuationFiles';
+import type { HandbookQuestion } from '../importer/HandbookIndex';
+import {
+  HandbookArchive, HandbookImportPreview, previewHandbookImport, mergeHandbookAttempts
+} from '../importer/HandbookImport';
 import { promptAction } from '@kit.ArkUI';
 import { common } from '@kit.AbilityKit';
 import { util } from '@kit.ArkTS';
@@ -102,6 +106,7 @@ export class QuizRepository {
   slashedQuestions: SlashedQuestionEntry[] = [];
   favoriteQuestions: FavoriteQuestionEntry[] = [];
   studyRecords: StudyRecord[] = [];
+  private handbookImportedKeys: Record<string, string[]> = {};
   practiceSequentialProgress: Record<string, number> = {};
   savedPractices: Record<string, Object>[] = [];
   completedPracticeIds: string[] = [];
@@ -525,6 +530,7 @@ export class QuizRepository {
     this.slashedQuestions = [];
     this.favoriteQuestions = [];
     this.studyRecords = [];
+    this.handbookImportedKeys = {};
     this.practiceSequentialProgress = {};
     this.savedPractices = [];
     this.completedPracticeIds = [];
@@ -563,6 +569,16 @@ export class QuizRepository {
         }
       }
     }
+    const receipts = state['handbookImportedKeys'];
+    if (isJsonObject(receipts)) {
+      const byBank = receipts as Record<string, Object>;
+      for (const bank of this.banks) {
+        const keys = toJsonArray(byBank[bank.id]).filter((item: Object): boolean => typeof item === 'string');
+        if (keys.length > 0) {
+          this.handbookImportedKeys[bank.id] = keys as string[];
+        }
+      }
+    }
     const rawProgress = state['practiceSequentialProgress'];
     if (isJsonObject(rawProgress)) {
       const pm = rawProgress as Record<string, Object>;
@@ -584,7 +600,8 @@ export class QuizRepository {
     this.practiceSaveTimer = setTimeout((): void => { this.persist(); }, 250);
   }
 
-  persist(): boolean {
+  persist(nextWrongBook: WrongQuestionEntry[] = this.wrongBook, nextRecords: StudyRecord[] = this.studyRecords,
+    nextHandbookKeys: Record<string, string[]> = this.handbookImportedKeys): boolean {
     this.persistenceRevision += 1;
     if (this.practiceSaveTimer >= 0) {
       clearTimeout(this.practiceSaveTimer);
@@ -599,7 +616,7 @@ export class QuizRepository {
       banks.push(bankToJson(bank));
     }
     const wrongBook: Object[] = [];
-    for (const entry of this.wrongBook) {
+    for (const entry of nextWrongBook) {
       wrongBook.push(wrongEntryToJson(entry));
     }
     const slashed: Object[] = [];
@@ -611,7 +628,7 @@ export class QuizRepository {
       favorites.push(favoriteEntryToJson(entry));
     }
     const records: Object[] = [];
-    for (const record of this.studyRecords) {
+    for (const record of nextRecords) {
       records.push(studyRecordToJson(record));
     }
     const progress: Record<string, Object> = {};
@@ -628,6 +645,7 @@ export class QuizRepository {
       'slashedQuestions': slashed,
       'favoriteQuestions': favorites,
       'studyRecords': records,
+      'handbookImportedKeys': nextHandbookKeys,
       'practiceSequentialProgress': progress,
       'practiceSession': this.practice.snapshot(),
       'savedPractices': this.savedPractices, 'completedPracticeIds': this.completedPracticeIds
@@ -638,6 +656,35 @@ export class QuizRepository {
     }
     this.saveFailed = !saved;
     return saved;
+  }
+
+  previewHandbookRecords(bankId: string, archive: HandbookArchive,
+    index: Record<string, HandbookQuestion>): HandbookImportPreview {
+    const bank = this.banks.find((item: QuizBank): boolean => item.id === bankId);
+    if (bank === undefined) { throw new Error('目标题库已不存在。'); }
+    return previewHandbookImport(archive, index, bank, this.handbookImportedKeys[bankId] ?? []);
+  }
+
+  importHandbookRecords(bankId: string, archive: HandbookArchive,
+    index: Record<string, HandbookQuestion>): HandbookImportPreview {
+    const preview = this.previewHandbookRecords(bankId, archive, index);
+    if (preview.added.length === 0) { return preview; }
+    const bank = this.banks.find((item: QuizBank): boolean => item.id === bankId) as QuizBank;
+    const merged = mergeHandbookAttempts(preview, bank, this.wrongBook, (): string => util.generateRandomUUID(true));
+    const records = merged.records.concat(this.studyRecords)
+      .sort((a: StudyRecord, b: StudyRecord): number => b.timestamp - a.timestamp);
+    const keys: Record<string, string[]> = {};
+    for (const id of Object.keys(this.handbookImportedKeys)) {
+      keys[id] = this.handbookImportedKeys[id];
+    }
+    keys[bankId] = (keys[bankId] ?? []).concat(merged.importedKeys);
+    if (!this.persist(merged.wrongBook, records, keys)) {
+      throw new Error('保存做题记录失败，已保留原数据。');
+    }
+    this.wrongBook = merged.wrongBook;
+    this.studyRecords = records;
+    this.handbookImportedKeys = keys;
+    return preview;
   }
 
   /** 将影响判题展示的偏好固定到当前练习，不修改本机默认设置。 */
@@ -866,6 +913,7 @@ export class QuizRepository {
     this.slashedQuestions = [];
     this.favoriteQuestions = [];
     this.studyRecords = [];
+    this.handbookImportedKeys = {};
     this.practiceSequentialProgress = {};
     this.savedPractices = [];
     this.completedPracticeIds = [];
@@ -898,6 +946,11 @@ export class QuizRepository {
     this.slashedQuestions = this.slashedQuestions.filter((entry: SlashedQuestionEntry): boolean => entry.bankId !== bankId);
     this.favoriteQuestions = this.favoriteQuestions.filter((entry: FavoriteQuestionEntry): boolean => entry.bankId !== bankId);
     this.studyRecords = this.studyRecords.filter((record: StudyRecord): boolean => record.bankId !== bankId);
+    const keys: Record<string, string[]> = {};
+    for (const id of Object.keys(this.handbookImportedKeys)) {
+      if (id !== bankId) { keys[id] = this.handbookImportedKeys[id]; }
+    }
+    this.handbookImportedKeys = keys;
     // ArkTS 禁 delete 操作符，重建 Record 回收两级进度键（裸 id + BANK: 前缀，与 Android 一致）
     const progress: Record<string, number> = {};
     for (const key of Object.keys(this.practiceSequentialProgress)) {

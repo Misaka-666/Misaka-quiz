@@ -2,8 +2,8 @@
   "app": {
     "bundleName": "com.reqir.misakaquiz",
     "vendor": "misaka",
-    "versionCode": 36,
-    "versionName": "0.9.26-harmony",
+    "versionCode": 37,
+    "versionName": "0.9.27-harmony",
     "icon": "$media:app_icon",
     "label": "$string:app_name"
   }

@@ -403,11 +403,12 @@ async function saveImportImage(
 }
 
 // 供 UI 直接读取已选中的文档 uri 字节
-export function readUriBytes(uri: string): ArrayBuffer | null {
+export function readUriBytes(uri: string, maxBytes: number = Number.MAX_SAFE_INTEGER): ArrayBuffer | null {
   try {
     const file: fileIo.File = fileIo.openSync(uri, fileIo.OpenMode.READ_ONLY);
     try {
       const stat: fileIo.Stat = fileIo.statSync(file.fd);
+      if (stat.size > maxBytes) { return null; }
       const buf: ArrayBuffer = new ArrayBuffer(stat.size);
       fileIo.readSync(file.fd, buf);
       return buf;
