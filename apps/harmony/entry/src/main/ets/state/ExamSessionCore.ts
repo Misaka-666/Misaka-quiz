@@ -87,12 +87,8 @@ export class ExamSessionCore {
     if (question === undefined) {
       return [];
     }
-    const options = practiceDisplayOptions(question, this.optionShuffleSessionEnabled, this.optionShuffleSeed,
+    return practiceDisplayOptions(question, this.optionShuffleSessionEnabled, this.optionShuffleSeed,
       `${question.id}#${index}`);
-    if (options.length === 0 && question.type === QuestionType.JUDGE) {
-      return [new PracticeDisplayOption('A', 'A', '正确'), new PracticeDisplayOption('B', 'B', '错误')];
-    }
-    return options;
   }
 
   private activeBank(): QuizBank | null {

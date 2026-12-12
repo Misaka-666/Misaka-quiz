@@ -382,6 +382,16 @@ export class PracticeSessionCore {
     return this.bankForIndex(this.index);
   }
 
+  bankIdAt(index: number): string {
+    const sessionKey = this.sessionKeyAt(index);
+    const mappedBankId = sessionKey !== null ? this.questionBankIds.get(sessionKey) : undefined;
+    if (mappedBankId !== undefined && mappedBankId.length > 0) {
+      return mappedBankId;
+    }
+    const bank = this.bankForIndex(index);
+    return bank !== null ? bank.id : '';
+  }
+
   currentQuestion(): Question | null {
     if (this.questions.length === 0) {
       return null;
@@ -606,6 +616,20 @@ export class PracticeSessionCore {
       }
     }
     return count;
+  }
+
+  autoScoredAccuracyPercent(): number {
+    let scored = 0;
+    let correct = 0;
+    for (const result of this.answerResults.values()) {
+      if (result.autoScored) {
+        scored += 1;
+        if (result.correct) {
+          correct += 1;
+        }
+      }
+    }
+    return scored === 0 ? 0 : Math.floor(correct * 100 / scored);
   }
 
   unsubmittedQuestionIndexes(): number[] {

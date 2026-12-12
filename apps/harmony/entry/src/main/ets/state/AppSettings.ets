@@ -1,5 +1,6 @@
 import { SettingsStore } from './SettingsStore';
 import { QuestionType } from '../domain/Models';
+import { EyeCareColors, readThemeMode, ThemeMode } from './QuizTheme';
 import { common, ConfigurationConstant } from '@kit.AbilityKit';
 import { ColorMetrics } from '@kit.ArkUI';
 import { resourceManager } from '@kit.LocalizationKit';
@@ -45,7 +46,8 @@ export const KEY_WRONG_BOOK_SMART_REVIEW_ENABLED = 'wrong_book_smart_review_enab
 export const KEY_WRONG_BOOK_SCOPE_MODE = 'wrong_book_scope_mode';
 export const KEY_WRONG_BOOK_SCOPE_GROUP_NAME = 'wrong_book_scope_group_name';
 export const KEY_WRONG_BOOK_SCOPE_BANK_ID = 'wrong_book_scope_bank_id';
-export const KEY_DARK_THEME_ENABLED = 'dark_theme_enabled';
+const KEY_DARK_THEME_ENABLED = 'dark_theme_enabled';
+const KEY_THEME_MODE = 'theme_mode';
 export const KEY_TABLET_SIDE_NAVIGATION_ENABLED = 'tablet_side_navigation_enabled';
 export const KEY_MISAKA_MODE_ENABLED = 'misaka_mode_enabled';
 export const KEY_STARTUP_SPLASH_ENABLED = 'startup_splash_enabled';
@@ -64,30 +66,37 @@ export const KEY_AI_MAX_QUESTIONS = 'ai_max_questions';
 export const KEY_AI_TIMEOUT_SECONDS = 'ai_timeout_seconds';
 export const KEY_AI_REFACTOR_MAX_CHARS = 'ai_refactor_max_chars';
 
-/**
- * 应用深浅色切换入口（对齐 Android MisakaQuizTheme(darkTheme=...) + MisakaColors.isDarkMode）。
- * 颜色全部走 base/dark 同名 color.json 资源，setColorMode 后整树重绘自动换色。
- */
-export function applyAppColorMode(context: common.UIAbilityContext, dark: boolean): void {
+/** AppStorage 刷新应用配色。系统控件在护眼模式下使用浅色。 */
+export function applyAppColorMode(context: common.UIAbilityContext, mode: string, updateSystem: boolean = true): void {
+  AppStorage.setOrCreate<string>('quizThemeMode', mode);
+  if (!updateSystem) {
+    return;
+  }
+  const colorMode = mode === ThemeMode.Dark
+    ? ConfigurationConstant.ColorMode.COLOR_MODE_DARK
+    : ConfigurationConstant.ColorMode.COLOR_MODE_LIGHT;
   try {
-    context.getApplicationContext().setColorMode(dark
-      ? ConfigurationConstant.ColorMode.COLOR_MODE_DARK
-      : ConfigurationConstant.ColorMode.COLOR_MODE_LIGHT);
+    context.getApplicationContext().setColorMode(colorMode);
   } catch (_err) {
     // ponytail: 失败仅保持当前模式（与 Android 一致，主题失败不崩溃）
   }
 }
 
 /** 页面加载后绘制窗口边缘，保留系统栏的默认避让。 */
-export async function applyAppWindowColors(context: common.UIAbilityContext, dark: boolean): Promise<void> {
+export async function applyAppWindowColors(context: common.UIAbilityContext, mode: string): Promise<void> {
   try {
+    const mainWindow = context.windowStage.getMainWindowSync();
+    if (mode === ThemeMode.EyeCare) {
+      mainWindow.setWindowBackgroundColor(ColorMetrics.resourceColor(EyeCareColors.BG));
+      await mainWindow.setStatusBarColor(ColorMetrics.resourceColor(EyeCareColors.TEXT));
+      return;
+    }
     const resources = context.resourceManager;
     const config = resources.getOverrideConfiguration();
-    config.colorMode = dark ? resourceManager.ColorMode.DARK : resourceManager.ColorMode.LIGHT;
+    config.colorMode = mode === ThemeMode.Dark ? resourceManager.ColorMode.DARK : resourceManager.ColorMode.LIGHT;
     const themedResources = resources.getOverrideResourceManager(config);
     const background = themedResources.getColorSync($r('app.color.misaka_bg').id);
     const foreground = themedResources.getColorSync($r('app.color.misaka_text').id);
-    const mainWindow = context.windowStage.getMainWindowSync();
     mainWindow.setWindowBackgroundColor(ColorMetrics.numeric(background));
     await mainWindow.setStatusBarColor(ColorMetrics.numeric(foreground));
   } catch (err) {
@@ -200,7 +209,7 @@ export class AppSettings {
   wrongBookScopeBankId = '';
   // M7 外观偏好（默认值对齐 Android：dark/misaka 默认关、splash 默认开；
   // 侧边导航默认开是鸿蒙端主动偏差——本端以阔折叠展开态为主力环境）
-  darkThemeEnabled = false;
+  themeMode: string = ThemeMode.Light;
   tabletSideNavigationEnabled = true;
   misakaModeEnabled = false;
   startupSplashEnabled = true;
@@ -264,7 +273,8 @@ export class AppSettings {
       SettingsStore.getString(KEY_WRONG_BOOK_SCOPE_MODE, 'all_banks'));
     s.wrongBookScopeGroupName = SettingsStore.getString(KEY_WRONG_BOOK_SCOPE_GROUP_NAME, '');
     s.wrongBookScopeBankId = SettingsStore.getString(KEY_WRONG_BOOK_SCOPE_BANK_ID, '');
-    s.darkThemeEnabled = SettingsStore.getBool(KEY_DARK_THEME_ENABLED, false);
+    s.themeMode = readThemeMode(SettingsStore.getString(KEY_THEME_MODE, ''),
+      SettingsStore.getBool(KEY_DARK_THEME_ENABLED, false));
     s.tabletSideNavigationEnabled = SettingsStore.getBool(KEY_TABLET_SIDE_NAVIGATION_ENABLED, true);
     s.misakaModeEnabled = SettingsStore.getBool(KEY_MISAKA_MODE_ENABLED, false);
     s.startupSplashEnabled = SettingsStore.getBool(KEY_STARTUP_SPLASH_ENABLED, true);
@@ -401,6 +411,19 @@ export class AppSettings {
   }
 
   // ---------- 落盘 ----------
+
+  setTheme(context: common.UIAbilityContext, mode: string): void {
+    if (this.themeMode === mode) {
+      return;
+    }
+    const updateSystem = (this.themeMode === ThemeMode.Dark) !== (mode === ThemeMode.Dark);
+    this.themeMode = mode;
+    applyAppColorMode(context, mode, updateSystem);
+    void applyAppWindowColors(context, mode);
+    void SettingsStore.put(KEY_THEME_MODE, mode).catch((err: Error): void => {
+      hilog.warn(0x0000, 'AppTheme', 'Failed to save theme: %{public}s', err.message);
+    });
+  }
 
   async putBool(key: string, value: boolean): Promise<void> {
     await SettingsStore.put(key, value);

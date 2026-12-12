@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 
 const base = '../../apps/harmony/entry/src/main/ets';
 const { Question, QuestionType, Option } = await import(new URL(`${base}/domain/Models.ts`, import.meta.url));
-const { AiStreamCallback, AiReviewSuggestion, AiAnalysisSuggestion } =
+const { AiStreamCallback, AiReviewSuggestion, AiAnalysisSuggestion, AiSingleQuestionAnalysis, AiOptionAnalysis } =
   await import(new URL(`${base}/ai/AiTypes.ts`, import.meta.url));
 const { AiSseAccumulator, appendAiReasoningPreview } = await import(new URL(`${base}/ai/AiSse.ts`, import.meta.url));
 const {
@@ -22,6 +22,10 @@ const {
 } = await import(new URL(`${base}/ai/AiSuggestions.ts`, import.meta.url));
 const prompts = await import(new URL(`${base}/ai/AiPrompts.ts`, import.meta.url));
 const { practiceDisplayOptions } = await import(new URL(`${base}/state/OptionShuffle.ts`, import.meta.url));
+const {
+  AiQuestionTurn, SingleQuestionAiCacheStorage, SingleQuestionAiCacheStore, singleQuestionAiCacheKey,
+  normalizeUserAnswerForAiCache, isCompleteSingleQuestionAnalysis
+} = await import(new URL(`${base}/ai/AiSingleQuestionCacheCodec.ts`, import.meta.url));
 
 function makeQ(id, stem, type = QuestionType.SINGLE, answer = ['A'], analysis = '') {
   const q = new Question(id, type, stem);
@@ -254,9 +258,10 @@ assert.match(aiSuggestionApplySummary(s1), /题型→多选题、答案→AC/);
   assert.equal(applied.options.length, 2);
   assert.equal(q.type, QuestionType.SINGLE, '原题不被改动');
 
-  const judge = applyAiReviewSuggestion(makeQ('q2', '判断', QuestionType.JUDGE, ['B']),
-    new AiReviewSuggestion('q2', 'warning', [], '', '', 'judge', ['正确'], null, [], null, 'needs_confirm', true, true, 0.9));
-  assert.deepEqual(judge.answer, ['A'], '判断题 正确→A');
+  const judge = applyAiReviewSuggestion(makeQ('q2', '判断', QuestionType.JUDGE, ['A']),
+    new AiReviewSuggestion('q2', 'warning', [], '', '', 'judge', ['正确'], null,
+      [new Option('A', '错误'), new Option('B', '正确')], null, 'needs_confirm', true, true, 0.9));
+  assert.deepEqual(judge.answer, ['B'], '判断题建议与实际选项对应');
 
   const noOptionsJudge = applyAiReviewSuggestion(
     (() => { const q = makeQ('q3', '无选项判断', QuestionType.JUDGE, []); q.options = []; return q; })(),
@@ -363,7 +368,12 @@ assert.equal(shouldApplyAiAnalysis(makeQ('q1', 'x', QuestionType.SINGLE, ['A'], 
   assert.equal(direct.questions.length, 4, '空题干丢弃');
   const [judge, multi, blank, single] = direct.questions;
   assert.equal(judge.type, QuestionType.JUDGE);
-  assert.deepEqual(judge.answer, ['正确'], '判断题答案保留原文（uppercase 不改中文，对齐 Android）');
+  assert.deepEqual(judge.answer, ['A'], 'AI 判断题用默认选项保存答案键');
+  const reversed = parseRefactorResult(JSON.stringify({ mode: 'direct_questions', questions: [
+    { type: '判断题', question: '选择实际选项', options: [{ key: 'A', text: '错误' }, { key: 'B', text: '正确' }],
+      answer: '正确' }
+  ]}));
+  assert.deepEqual(reversed.questions[0].answer, ['B'], 'AI 判断题按实际选项保存');
   assert.equal(multi.number, '2', '缺号回退 index+1');
   assert.equal(multi.options.length, 1, 'key/text 全空选项丢弃');
   assert.equal(multi.options[0].analysis, '甲项理由', 'AI 重构保留原有逐项解析');
@@ -453,3 +463,166 @@ for (const stream of [false, true]) {
   assert.equal(defaults.thinking, undefined);
 }
 console.log('AI thinking levels: ALL PASS');
+
+// ---------- 单题 AI 解析本地缓存 ----------
+{
+  const files = new Map();
+  const makeStore = () => new SingleQuestionAiCacheStore(new SingleQuestionAiCacheStorage(
+    (scope) => files.has(scope) ? JSON.parse(files.get(scope)) : null,
+    (scope, text) => { files.set(scope, text); return true; }
+  ));
+  const scope = '/data/app/files';
+  let store = makeStore();
+  const q = makeQ('q1', '单题缓存题干', QuestionType.SINGLE, ['A'], '原总解析');
+  q.options[0].analysis = '甲原解析';
+  const unshuffled = practiceDisplayOptions(q, false, 1, 'b1#q1');
+
+  const fixedA = parseSingleQuestionAnalysis(JSON.stringify({
+    questionId: 'q1',
+    suggestedAnswer: 'A',
+    matchesLocalAnswer: true,
+    optionAnalyses: [
+      { key: 'A', analysis: '选 A 正确理由' },
+      { key: 'B', analysis: 'B 干扰项理由' }
+    ],
+    analysis: '选 A 的总解析',
+    confidence: 'HIGH',
+    needsReview: false,
+    warning: '核对提示 A'
+  }), 'q1', ['A', 'B', 'C', 'D']);
+  const fixedB = parseSingleQuestionAnalysis(JSON.stringify({
+    questionId: 'q1',
+    suggestedAnswer: 'A',
+    matchesLocalAnswer: true,
+    optionAnalyses: [
+      { key: 'A', analysis: '选 B 场景 A 理由' },
+      { key: 'B', analysis: '选 B 错因分析' }
+    ],
+    analysis: '错选 B 的总解析',
+    confidence: 'MEDIUM',
+    needsReview: true,
+    warning: '注意审题'
+  }), 'q1', ['A', 'B', 'C', 'D']);
+
+  assert.equal(isCompleteSingleQuestionAnalysis(fixedA), true);
+  assert.equal(store.save(scope, 'bank-1', q, unshuffled, ['A'], fixedA), true);
+  assert.equal(store.load(scope, 'bank-1', q, unshuffled, ['B']), null, '选 B 时不显示 A 的错因');
+  assert.equal(store.load(scope, 'bank-1', q, unshuffled, []), null, '未作答/背题不显示 A 的错因');
+  assert.equal(store.load(scope, 'bank-2', q, unshuffled, ['A']), null, '不同来源题库隔离');
+
+  assert.equal(store.save(scope, 'bank-1', q, unshuffled, ['B'], fixedB), true);
+  // 模拟冷启动：新建 Store 从持久化 JSON 重读
+  store = makeStore();
+  const reloadedA = store.load(scope, 'bank-1', q, unshuffled, ['A']);
+  const reloadedB = store.load(scope, 'bank-1', q, unshuffled, ['B']);
+  assert.ok(reloadedA instanceof AiSingleQuestionAnalysis, '恢复完整类实例');
+  assert.equal(reloadedA.suggestedAnswer, 'A');
+  assert.equal(reloadedA.matchesLocalAnswer, true);
+  assert.equal(reloadedA.warning, '核对提示 A');
+  assert.equal(reloadedA.optionAnalysisForKey('A'), '选 A 正确理由');
+  assert.equal(reloadedA.optionAnalysisForKey('B'), 'B 干扰项理由');
+  assert.equal(reloadedA.analysis, '选 A 的总解析');
+  assert.equal(reloadedB.needsReview, true);
+  assert.equal(reloadedB.optionAnalysisForKey('B'), '选 B 错因分析');
+
+  // 无效返回不写入且不覆盖旧缓存
+  const invalid = parseSingleQuestionAnalysis('{}', 'q1', ['A', 'B', 'C', 'D']);
+  assert.equal(isCompleteSingleQuestionAnalysis(invalid), false);
+  assert.equal(store.save(scope, 'bank-1', q, unshuffled, ['A'], invalid), false);
+  assert.equal(store.load(scope, 'bank-1', q, unshuffled, ['A']).analysis, '选 A 的总解析');
+
+  // 多选题按选中的选项组合匹配（顺序无关）
+  const multi = makeQ('qm', '多选题干', QuestionType.MULTIPLE, ['A', 'C'], '多选原解析');
+  const multiDisplay = practiceDisplayOptions(multi, false, 1, 'b1#qm');
+  assert.equal(store.save(scope, 'bank-1', multi, multiDisplay, ['C', 'A'], fixedA), true);
+  assert.equal(store.load(scope, 'bank-1', multi, multiDisplay, ['A', 'C']).analysis, '选 A 的总解析');
+  assert.equal(store.load(scope, 'bank-1', multi, multiDisplay, ['A']), null, '漏选组合不命中');
+
+  // 填空题保留空位顺序
+  const blankQ = new Question('qb', QuestionType.BLANK, '空一____ 空二____');
+  blankQ.blankAnswers = [['甲'], ['乙']];
+  assert.equal(store.save(scope, 'bank-1', blankQ, [], ['甲', '乙'], fixedA), true);
+  assert.equal(store.load(scope, 'bank-1', blankQ, [], ['甲', '乙']).analysis, '选 A 的总解析');
+  assert.equal(store.load(scope, 'bank-1', blankQ, [], ['乙', '甲']), null, '填空交换空位不命中');
+  assert.equal(store.save(scope, 'bank-1', blankQ, [], ['甲', ''], fixedB), true);
+  assert.equal(store.load(scope, 'bank-1', blankQ, [], ['', '甲']), null);
+  assert.deepEqual(normalizeUserAnswerForAiCache(blankQ, [], []), ['', '']);
+
+  // 选项乱序后字母对应内容改变即视为不同版本
+  let shuffled = null;
+  for (let seed = 1; seed < 50; seed++) {
+    const candidate = practiceDisplayOptions(q, true, seed, 'b1#q1');
+    if (candidate[0].text !== unshuffled[0].text) {
+      shuffled = candidate;
+      break;
+    }
+  }
+  assert.ok(shuffled !== null);
+  assert.equal(store.load(scope, 'bank-1', q, shuffled, ['A']), null, '打乱后字母内容变更不命中旧缓存');
+  assert.equal(store.save(scope, 'bank-1', q, shuffled, ['A'], fixedB), true);
+  assert.equal(store.load(scope, 'bank-1', q, shuffled, ['A']).analysis, '错选 B 的总解析');
+  assert.equal(store.load(scope, 'bank-1', q, unshuffled, ['A']).analysis, '选 A 的总解析');
+
+  // 编辑题干 / 选项 / 标准答案 / 原解析后旧缓存不再匹配
+  const baseKey = singleQuestionAiCacheKey('bank-1', q, unshuffled, ['A']);
+  // 旧版本缓存没有 conversations。升级后仍可先读旧解析，再写第一条追问。
+  const legacy = JSON.parse(files.get(scope));
+  delete legacy.conversations;
+  files.set(scope, JSON.stringify(legacy));
+  store = makeStore();
+  assert.deepEqual(store.history(scope, baseKey), []);
+  assert.equal(store.load(scope, 'bank-1', q, unshuffled, ['A']).analysis, fixedA.analysis);
+  const otherKey = singleQuestionAiCacheKey('bank-2', q, unshuffled, ['A']);
+  const turn = new AiQuestionTurn('one', '为什么选 A？');
+  const next = new AiQuestionTurn('two', '再举一个例子');
+  assert.ok(store.saveTurn(scope, baseKey, turn));
+  assert.ok(store.saveTurn(scope, baseKey, next));
+  assert.ok(store.saveTurn(scope, otherKey, turn));
+  const answer = new AiQuestionTurn(next.id, next.prompt, '**示例**\n\n第二段');
+  assert.ok(store.saveTurn(scope, baseKey, answer));
+  store = makeStore();
+  assert.deepEqual(store.history(scope, baseKey), [turn, answer]);
+  assert.deepEqual(store.history(scope, otherKey), [turn]);
+  assert.deepEqual(store.history(scope, singleQuestionAiCacheKey('bank-1', q, unshuffled, ['B'])), []);
+  assert.ok(store.saveTurn(scope, baseKey, new AiQuestionTurn(turn.id, turn.prompt, '稍后到达的回答')));
+  assert.deepEqual(store.history(scope, baseKey)[1], answer);
+  const readOnly = new SingleQuestionAiCacheStore(new SingleQuestionAiCacheStorage(
+    () => JSON.parse(files.get(scope)), () => false
+  ));
+  assert.equal(readOnly.saveTurn(scope, baseKey, new AiQuestionTurn('third', '无法写入')), false);
+  assert.deepEqual(readOnly.history(scope, baseKey), store.history(scope, baseKey));
+  const editedStem = makeQ('q1', '修改后的题干', QuestionType.SINGLE, ['A'], '原总解析');
+  editedStem.options[0].analysis = '甲原解析';
+  assert.notEqual(singleQuestionAiCacheKey('bank-1', editedStem, unshuffled, ['A']), baseKey);
+  const editedOptText = makeQ('q1', '单题缓存题干', QuestionType.SINGLE, ['A'], '原总解析');
+  editedOptText.options[0].text = '改甲';
+  editedOptText.options[0].analysis = '甲原解析';
+  assert.equal(store.load(scope, 'bank-1', editedOptText, practiceDisplayOptions(editedOptText, false, 1, 'b1#q1'), ['A']), null);
+  const editedOptAnalysis = makeQ('q1', '单题缓存题干', QuestionType.SINGLE, ['A'], '原总解析');
+  editedOptAnalysis.options[0].analysis = '改甲原解析';
+  assert.equal(store.load(scope, 'bank-1', editedOptAnalysis, unshuffled, ['A']), null);
+  const editedAnswer = makeQ('q1', '单题缓存题干', QuestionType.SINGLE, ['B'], '原总解析');
+  editedAnswer.options[0].analysis = '甲原解析';
+  assert.equal(store.load(scope, 'bank-1', editedAnswer, unshuffled, ['A']), null);
+  const editedTotalAnalysis = makeQ('q1', '单题缓存题干', QuestionType.SINGLE, ['A'], '改原总解析');
+  editedTotalAnalysis.options[0].analysis = '甲原解析';
+  assert.equal(store.load(scope, 'bank-1', editedTotalAnalysis, unshuffled, ['A']), null);
+
+  // 请求令牌防过期覆盖 + 删库清理
+  const tok1 = store.beginRequest('bank-1', q, unshuffled, ['A']);
+  const tok2 = store.beginRequest('bank-1', q, unshuffled, ['A']);
+  assert.equal(store.save(scope, 'bank-1', q, unshuffled, ['A'], fixedB, tok2), true);
+  assert.equal(store.save(scope, 'bank-1', q, unshuffled, ['A'], fixedA, tok1), false);
+  assert.equal(store.load(scope, 'bank-1', q, unshuffled, ['A']).analysis, '错选 B 的总解析');
+  assert.equal(store.save(scope, 'bank-2', q, unshuffled, ['A'], fixedA), true);
+  store.clearBank(scope, 'bank-1');
+  assert.deepEqual(store.history(scope, baseKey), []);
+  assert.equal(store.saveTurn(scope, baseKey, answer), false);
+  assert.deepEqual(store.history(scope, otherKey), [turn]);
+  assert.equal(store.load(scope, 'bank-1', q, unshuffled, ['A']), null);
+  assert.equal(store.load(scope, 'bank-2', q, unshuffled, ['A']).analysis, '选 A 的总解析');
+  store.clearAll(scope);
+  assert.deepEqual(makeStore().history(scope, otherKey), []);
+  assert.equal(store.entryCount(scope), 0);
+}
+console.log('Single-question AI cache: ALL PASS');

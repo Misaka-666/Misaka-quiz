@@ -5,6 +5,7 @@
  */
 import { Question, QuestionType, Option } from '../domain/Models';
 import { cloneQuestion } from '../importer/model/MultiBlankSupport';
+import { judgeOptions, resolveJudgeOption } from '../importer/model/JudgeAnswer';
 import { AiAnalysisSuggestion, AiReviewSuggestion } from './AiTypes';
 import { PracticeDisplayOption } from '../state/OptionShuffle';
 
@@ -116,7 +117,11 @@ function suggestedQuestionType(type: string): string | null {
   return null;
 }
 
-export function normalizeSuggestedAnswer(answer: string[], type: string): string[] {
+export function normalizeSuggestedAnswer(answer: string[], type: string, options: Option[] = []): string[] {
+  if (type === QuestionType.JUDGE) {
+    const option = resolveJudgeOption(answer, options);
+    return option === null ? [] : [option.key];
+  }
   const normalized: string[] = [];
   for (const item of answer) {
     for (const part of item.split(/[,，、\/\s]+/)) {
@@ -129,25 +134,10 @@ export function normalizeSuggestedAnswer(answer: string[], type: string): string
   if (type === QuestionType.SINGLE) {
     return normalized.slice(0, 1);
   }
-  if (type === QuestionType.JUDGE) {
-    return normalized.map((value: string): string => {
-      if (value === '正确' || value === '对' || value === 'TRUE' || value === 'T') {
-        return 'A';
-      }
-      if (value === '错误' || value === '错' || value === 'FALSE' || value === 'F') {
-        return 'B';
-      }
-      return value.substring(0, 1);
-    }).slice(0, 1);
-  }
   if (type === QuestionType.MULTIPLE) {
     return Array.from(new Set<string>(normalized)).sort();
   }
   return normalized;
-}
-
-function defaultJudgeOptions(): Option[] {
-  return [new Option('A', '正确'), new Option('B', '错误')];
 }
 
 /** 采纳核对建议 → 返回应用后的题目副本（不改动原题）。对齐 Android applyAiReviewSuggestion。 */
@@ -169,10 +159,10 @@ export function applyAiReviewSuggestion(question: Question, suggestion: AiReview
       return new Option(option.key, option.text, original?.analysis ?? '');
     });
   } else if (next.type === QuestionType.JUDGE && next.options.length === 0) {
-    next.options = defaultJudgeOptions();
+    next.options = judgeOptions(next.options);
   }
   if (suggestion.suggestedAnswer.length > 0) {
-    next.answer = normalizeSuggestedAnswer(suggestion.suggestedAnswer, next.type);
+    next.answer = normalizeSuggestedAnswer(suggestion.suggestedAnswer, next.type, next.options);
     next.blankAnswers = [];
   }
   if (suggestion.suggestedAnalysis !== null) {

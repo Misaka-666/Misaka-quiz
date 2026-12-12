@@ -29,6 +29,7 @@ import {
   PRACTICE_MODE_INSTANT, ALL_QUESTION_TYPES
 } from './PracticeSessionCore';
 import { ExamSessionCore } from './ExamSessionCore';
+import { repairJudgeRecord, repairJudgeSnapshot, repairJudgeWrongEntry } from './JudgeResultRepair';
 import {
   questionKeyOf, filterWrongEntriesByScope, wrongBookScopeLabel, isWrongEntryDueForSmartReview,
   sortTodaySmartReviewEntries, applyManualMastered, WRONG_BOOK_SCOPE_CURRENT_BANK,
@@ -123,9 +124,14 @@ export class QuizRepository {
     return QuizRepository.instance;
   }
 
+  filesDir(): string {
+    return this.context !== null ? this.context.filesDir : '';
+  }
+
   init(context: common.UIAbilityContext): void {
     this.context = context;
     const state = FileStore.readJson(context.filesDir, STATE_FILE);
+    let repaired = false;
     if (state !== null) {
       this.loadFromState(state);
     }
@@ -133,16 +139,33 @@ export class QuizRepository {
     const host = this.buildHost();
     this.practice = new PracticeSessionCore(host);
     if (state !== null && isJsonObject(state['practiceSession'])) {
-      this.practice.restoreSnapshot(state['practiceSession'] as Record<string, Object>);
+      const snapshot = state['practiceSession'] as Record<string, Object>;
+      if (this.practice.restoreSnapshot(snapshot) && repairJudgeSnapshot(snapshot)) {
+        this.practice.restoreSnapshot(snapshot);
+        repaired = true;
+      }
     }
     if (state !== null) {
       this.savedPractices = toJsonArray(state['savedPractices']).filter((v: Object): boolean => isJsonObject(v))
         .map((v: Object): Record<string, Object> => v as Record<string, Object>);
       this.completedPracticeIds = toJsonArray(state['completedPracticeIds']).filter((v: Object): boolean => typeof v === 'string')
         .map((v: Object): string => v as string);
+      for (const snapshot of this.savedPractices) {
+        if (repairJudgeSnapshot(snapshot)) { repaired = true; }
+      }
+      for (const record of this.studyRecords) {
+        if (repairJudgeRecord(record)) { repaired = true; }
+      }
+      this.wrongBook = this.wrongBook.filter((entry: WrongQuestionEntry): boolean => {
+        const count = entry.wrongCount;
+        const remove = repairJudgeWrongEntry(entry);
+        if (entry.wrongCount !== count) { repaired = true; }
+        return !remove;
+      });
     }
     this.exam = new ExamSessionCore(host);
     this.exam.examOptionShufflePrefEnabled = this.settings.examOptionShuffleEnabled;
+    if (repaired) { this.persist(); }
   }
 
   /** preferences 就绪后重读设置（EntryAbility 回调） */
@@ -756,6 +779,7 @@ export class QuizRepository {
     const banks = merged.banks.map((bank: Record<string, Object>): QuizBank => parseBank(mapImagePaths(bank, toLocal)));
     const snapshot = mapImagePaths(merged.snapshot, toLocal) as Record<string, Object>;
     snapshot['transferred'] = false;
+    repairJudgeSnapshot(snapshot);
     const probeHost = new PracticeHost();
     probeHost.banks = (): QuizBank[] => banks;
     if (!new PracticeSessionCore(probeHost).restoreSnapshot(snapshot)) { throw new Error('练习存档不完整，原进度已保留'); }
@@ -766,6 +790,7 @@ export class QuizRepository {
     for (const raw of merged.wrongBook) {
       const incoming = parseWrongEntry(mapImagePaths(raw, toLocal) as Record<string, Object>);
       if (incoming === null) { throw new Error('接续错题记录损坏'); }
+      if (repairJudgeWrongEntry(incoming)) { continue; }
       const existing = wrong.find((e: WrongQuestionEntry): boolean => e.bankId === incoming.bankId && questionKeyOf(e.question) === questionKeyOf(incoming.question));
       if (existing === undefined) { wrong.push(incoming); }
       else {

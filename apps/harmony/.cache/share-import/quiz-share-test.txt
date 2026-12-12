@@ -1,0 +1,6 @@
+1. What is two plus two?
+A. Three
+B. Four
+C. Five
+D. Six
+答案：B

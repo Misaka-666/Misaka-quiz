@@ -130,6 +130,7 @@ export function applyWrongRight(
   updated.reviewRightCount = nextReviewRightCount;
   updated.streakCorrectCount = nextStreakCorrectCount;
   updated.lastWrongAt = current.lastWrongAt;
+  updated.lastWrongJudgeRepaired = current.lastWrongJudgeRepaired;
   updated.lastCorrectAt = now;
   updated.status = mastered ? WrongStatus.MASTERED : WrongStatus.REVIEWING;
   updated.lastReviewedAt = now;
@@ -281,6 +282,7 @@ export function applyManualMastered(
   updated.rightCount = current.rightCount;
   updated.reviewRightCount = current.reviewRightCount;
   updated.lastWrongAt = current.lastWrongAt;
+  updated.lastWrongJudgeRepaired = current.lastWrongJudgeRepaired;
   if (mastered) {
     const level = Math.max(2, current.reviewLevel);
     updated.streakCorrectCount = Math.max(2, current.streakCorrectCount);

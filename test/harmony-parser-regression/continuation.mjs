@@ -11,6 +11,7 @@ import * as models from '../../apps/harmony/entry/src/main/ets/domain/Models.ts'
 import * as practice from '../../apps/harmony/entry/src/main/ets/state/PracticeSessionCore.ts';
 import * as exam from '../../apps/harmony/entry/src/main/ets/state/ExamSessionCore.ts';
 import * as wrong from '../../apps/harmony/entry/src/main/ets/state/WrongBookOps.ts';
+import * as judgeRepair from '../../apps/harmony/entry/src/main/ets/state/JudgeResultRepair.ts';
 
 const base = new URL('../../apps/harmony/entry/src/main/ets/state/', import.meta.url);
 function loadEts(name, dependencies, exported) {
@@ -27,7 +28,7 @@ const FileStore = {
 };
 class AppSettings { static load() { return new AppSettings(); } practiceReciteModeEnabled = false; practiceOptionShuffleEnabled = true; }
 const { QuizRepository } = loadEts('QuizRepository.ets', {
-  ...codec, ...models, ...practice, ...exam, ...wrong, FileStore, AppSettings,
+  ...codec, ...models, ...practice, ...exam, ...wrong, ...judgeRepair, FileStore, AppSettings,
   promptAction: { showToast() {} }
 }, ['QuizRepository']);
 
@@ -47,6 +48,43 @@ function repo(name, b = bank()) {
 }
 function received(payload) { return { payload: codec.validatePayload(JSON.parse(JSON.stringify(payload))), paths: new Map() }; }
 const identityFiles = { async portableBanks(banks) { return banks; } };
+{
+  const legacyBank = bank('legacy-judge-bank');
+  const question = legacyBank.questions[0];
+  question.type = models.QuestionType.JUDGE;
+  question.options = [new models.Option('A', '正确'), new models.Option('B', '错误')];
+  question.answer = ['正确'];
+  const legacy = new QuizRepository();
+  legacy.init({ filesDir: 'legacy-judge-source' });
+  legacy.banks = [legacyBank];
+  legacy.activeBankId = legacyBank.id;
+  legacy.practice.start(practice.bankPoolSources(legacyBank, () => false), [models.QuestionType.JUDGE], false,
+    practice.PRACTICE_MODE_INSTANT, 10, null, legacyBank.name);
+  legacy.preparePracticeView();
+  legacy.practice.toggleAnswer('A', false);
+  assert.ok(legacy.practice.submitQuestion().correct);
+  const oldEntry = new models.WrongQuestionEntry(legacyBank.id, legacyBank.name, question, ['A'], '练习', Date.now());
+  const oldPayload = legacy.continuationPayload();
+  oldPayload.snapshot.results.questionResults[0].correct = false;
+  oldPayload.wrongBook = [models.wrongEntryToJson(oldEntry)];
+  const receiver = repo('legacy-judge-receiver', bank('receiver-bank'));
+  await receiver.acceptContinuation(received(oldPayload), identityFiles, () => true);
+  assert.ok(receiver.practice.lastResult.correct);
+  assert.equal(receiver.wrongBook.length, 0);
+
+  const oldState = structuredClone(memory.get('legacy-judge-receiver'));
+  oldState.practiceSession.results.questionResults[0].correct = false;
+  oldState.wrongBook = [models.wrongEntryToJson(oldEntry)];
+  memory.set('legacy-judge-restart', oldState);
+  const repaired = new QuizRepository();
+  repaired.init({ filesDir: 'legacy-judge-restart' });
+  assert.ok(repaired.practice.lastResult.correct);
+  assert.equal(repaired.wrongBook.length, 0);
+  const repairedState = structuredClone(memory.get('legacy-judge-restart'));
+  assert.equal(repairedState.practiceSession.results.questionResults[0].correct, true);
+  new QuizRepository().init({ filesDir: 'legacy-judge-restart' });
+  assert.deepEqual(memory.get('legacy-judge-restart'), repairedState, '重复启动不再修正或写盘');
+}
 const source = repo('source');
 source.practice.toggleAnswer('B', false); source.practice.submitQuestion(); source.practice.nextQuestion(); source.practice.toggleAnswer('A', false);
 const payload = source.continuationPayload();

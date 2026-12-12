@@ -34,6 +34,12 @@ class ScopeGroupInfo {
 @Entry
 @Component
 struct WrongBookPage {
+
+  @StorageProp('quizThemeMode') themeMode: string = 'light';
+
+  private themeColors(): MisakaColors {
+    return MisakaColors.forMode(this.themeMode);
+  }
   private repo: QuizRepository = QuizRepository.getInstance();
   @State tick: number = 0;
   @State filter: string = WRONG_FILTER_NOT_MASTERED;
@@ -181,7 +187,7 @@ struct WrongBookPage {
         // 引用 tick 使作用域切换时 header 范围标签随 parity 重建一起刷新
         Text(this.tick >= 0 ? this.repo.currentWrongBookScopeLabel() : '')
           .fontSize(13)
-          .fontColor(MisakaColors.TEXT_SUB)
+          .fontColor(this.themeColors().TEXT_SUB)
           .maxLines(1)
       }
       .width('100%')
@@ -205,8 +211,9 @@ struct WrongBookPage {
     }
     .width('100%')
     .height('100%')
-    .backgroundColor(MisakaColors.BG)
+    .backgroundColor(this.themeColors().BG)
     .bindSheet($$this.showScopeSheet, this.scopeSheet(), {
+      backgroundColor: this.themeColors().PAPER_SURFACE,
       height: SheetSize.FIT_CONTENT,
       dragBar: true
     })
@@ -222,7 +229,7 @@ struct WrongBookPage {
             .fontWeight(FontWeight.Medium)
           Text('继续练习或考试后，错题会自动进入这里。')
             .fontSize(13)
-            .fontColor(MisakaColors.TEXT_SUB)
+            .fontColor(this.themeColors().TEXT_SUB)
           Row({ space: 10 }) {
             Row() {
               PillButton({ label: '返回首页', primary: false, isEnabled: true, grow: false, onTap: (): void => {
@@ -233,7 +240,7 @@ struct WrongBookPage {
           .width('100%')
         }
         .padding(24)
-        .backgroundColor(MisakaColors.CARD)
+        .backgroundColor(this.themeColors().CARD)
         .borderRadius(14)
         .width('100%')
       } else {
@@ -263,7 +270,7 @@ struct WrongBookPage {
           }
           Text(`未掌握 ${this.notMasteredCount()} · 已掌握 ${this.scopedEntries().length - this.notMasteredCount()}`)
             .fontSize(13)
-            .fontColor(MisakaColors.TEXT_SUB)
+            .fontColor(this.themeColors().TEXT_SUB)
         }
         .alignItems(HorizontalAlign.Start)
         .layoutWeight(1)
@@ -365,7 +372,7 @@ struct WrongBookPage {
     }
     .alignItems(HorizontalAlign.Start)
     .padding(16)
-    .backgroundColor(MisakaColors.CARD)
+    .backgroundColor(this.themeColors().CARD)
     .borderRadius(14)
     .width('100%')
   }
@@ -379,13 +386,13 @@ struct WrongBookPage {
           this.tick += 1;
         } })
       if (this.repo.settings.wrongBookSmartReviewEnabled) {
-        Divider().color(MisakaColors.BORDER)
+        Divider().color(this.themeColors().BORDER)
         Text('今日复习')
           .fontSize(14)
           .fontWeight(FontWeight.Medium)
         Text(`未掌握 ${this.repo.todaySmartReviewSummary().notMastered} · 已掌握回顾 ${this.repo.todaySmartReviewSummary().masteredReview}`)
           .fontSize(13)
-          .fontColor(MisakaColors.TEXT_SUB)
+          .fontColor(this.themeColors().TEXT_SUB)
         Row() {
           PillButton({ label: this.repo.todaySmartReviewSummary().total > 0
             ? `开始今日复习（${this.repo.todaySmartReviewSummary().total} 题）` : '今日暂无到期',
@@ -417,15 +424,18 @@ struct WrongBookPage {
         .width('100%')
       Text(this.correctAnswerText(entry.question))
         .fontSize(13)
-        .fontColor(MisakaColors.TEXT_SUB)
+        .fontColor(this.themeColors().TEXT_SUB)
         .width('100%')
-      Text(`上次答案：${entry.lastAnswer.length > 0 ? entry.lastAnswer.join(' / ') : '未作答'}`)
-        .fontSize(13)
-        .fontColor(MisakaColors.TEXT_SUB)
-        .width('100%')
-      Text(`错 ${entry.wrongCount} 次 · 对 ${entry.rightCount} 次 · 最近错误 ${formatShortTimestamp(entry.lastWrongAt)}`)
+      if (!entry.lastWrongJudgeRepaired) {
+        Text(`上次答案：${entry.lastAnswer.length > 0 ? entry.lastAnswer.join(' / ') : '未作答'}`)
+          .fontSize(13)
+          .fontColor(this.themeColors().TEXT_SUB)
+          .width('100%')
+      }
+      Text(`错 ${entry.wrongCount} 次，对 ${entry.rightCount} 次` +
+        (entry.lastWrongJudgeRepaired ? '' : `，最近错误 ${formatShortTimestamp(entry.lastWrongAt)}`))
         .fontSize(12)
-        .fontColor(MisakaColors.TEXT_SUB)
+        .fontColor(this.themeColors().TEXT_SUB)
       Row({ space: 10 }) {
         PillButton({ label: entry.status === WrongStatus.MASTERED ? '重新复习' : '标记掌握',
           primary: entry.status !== WrongStatus.MASTERED, isEnabled: true, grow: true, onTap: (): void => {
@@ -448,7 +458,7 @@ struct WrongBookPage {
       .width('100%')
     }
     .padding(12)
-    .backgroundColor(MisakaColors.CARD)
+    .backgroundColor(this.themeColors().CARD)
     .borderRadius(14)
     .width('100%')
   }
@@ -508,7 +518,7 @@ struct WrongBookPage {
           Row({ space: 6 }) {
             Text(this.isGroupExpanded(group.name) ? '▾' : '▸')
               .fontSize(14)
-              .fontColor(MisakaColors.TEXT_SUB)
+              .fontColor(this.themeColors().TEXT_SUB)
               .width(28)
               .height(28)
               .textAlign(TextAlign.Center)
@@ -553,11 +563,11 @@ struct WrongBookPage {
         Text(title)
           .fontSize(15)
           .fontWeight(selected ? FontWeight.Medium : FontWeight.Normal)
-          .fontColor(MisakaColors.TEXT)
+          .fontColor(this.themeColors().TEXT)
           .maxLines(1)
         Text(sub)
           .fontSize(12)
-          .fontColor(MisakaColors.TEXT_SUB)
+          .fontColor(this.themeColors().TEXT_SUB)
           .maxLines(1)
       }
       .alignItems(HorizontalAlign.Start)
@@ -565,12 +575,12 @@ struct WrongBookPage {
       if (selected) {
         Text('✓')
           .fontSize(14)
-          .fontColor(MisakaColors.PRIMARY)
+          .fontColor(this.themeColors().PRIMARY)
       }
     }
     .padding(12)
     .borderRadius(12)
-    .backgroundColor(selected ? MisakaColors.PRIMARY_SOFT : Color.Transparent)
+    .backgroundColor(selected ? this.themeColors().PRIMARY_SOFT : Color.Transparent)
     .width('100%')
     .onClick((): void => {
       onTap();

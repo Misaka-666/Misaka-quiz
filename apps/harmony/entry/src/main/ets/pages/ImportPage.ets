@@ -41,6 +41,12 @@ class SecondFilePayload {
 
 @Component
 export struct ImportPage {
+
+  @StorageProp('quizThemeMode') themeMode: string = 'light';
+
+  private themeColors(): MisakaColors {
+    return MisakaColors.forMode(this.themeMode);
+  }
   sharedMode: boolean = false;
   @State bankName: string = '';
   @State sharedFileName: string = '';
@@ -128,18 +134,18 @@ export struct ImportPage {
 
   private typeBadgeColor(type: string): ResourceColor {
     if (type === QuestionType.SINGLE) {
-      return MisakaColors.PRIMARY;
+      return this.themeColors().PRIMARY;
     }
     if (type === QuestionType.MULTIPLE) {
-      return MisakaColors.ACCENT_PURPLE;
+      return this.themeColors().ACCENT_PURPLE;
     }
     if (type === QuestionType.JUDGE) {
-      return MisakaColors.GREEN;
+      return this.themeColors().GREEN;
     }
     if (type === QuestionType.BLANK) {
-      return MisakaColors.WARN;
+      return this.themeColors().WARN;
     }
-    return MisakaColors.TEXT_TERTIARY;
+    return this.themeColors().TEXT_TERTIARY;
   }
 
   private async importFromBytes(bytes: ArrayBuffer, fileName: string, second?: SecondFilePayload): Promise<void> {
@@ -636,13 +642,13 @@ export struct ImportPage {
     Row({ space: 6 }) {
       Text(warning.level === 'ERROR' ? '错误' : '警告')
         .fontSize(10)
-        .fontColor(MisakaColors.ON_BRAND)
-        .backgroundColor(warning.level === 'ERROR' ? MisakaColors.RED : MisakaColors.WARN)
+        .fontColor(this.themeColors().ON_BRAND)
+        .backgroundColor(warning.level === 'ERROR' ? this.themeColors().RED : this.themeColors().WARN)
         .borderRadius(4)
         .padding({ left: 5, right: 5, top: 1, bottom: 1 })
       Text(`${warning.questionNumber ?? ''} ${warning.message}`)
         .fontSize(11)
-        .fontColor(MisakaColors.TEXT_TERTIARY)
+        .fontColor(this.themeColors().TEXT_TERTIARY)
         .maxLines(2)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
         .layoutWeight(1)
@@ -658,23 +664,23 @@ export struct ImportPage {
       if (this.aiAnalysisAppliedIds.indexOf(q.id) >= 0) {
         Text('AI已补解析')
           .fontSize(10)
-          .fontColor(MisakaColors.GREEN)
-          .backgroundColor(MisakaColors.GREEN_SOFT)
+          .fontColor(this.themeColors().GREEN)
+          .backgroundColor(this.themeColors().GREEN_SOFT)
           .borderRadius(4)
           .padding({ left: 6, right: 6, top: 2, bottom: 2 })
       }
       if (this.aiReviewedIds.indexOf(q.id) >= 0) {
         Text('AI已核对')
           .fontSize(10)
-          .fontColor(MisakaColors.PRIMARY)
-          .backgroundColor(MisakaColors.PRIMARY_SOFT)
+          .fontColor(this.themeColors().PRIMARY)
+          .backgroundColor(this.themeColors().PRIMARY_SOFT)
           .borderRadius(4)
           .padding({ left: 6, right: 6, top: 2, bottom: 2 })
         if (aiSuggestionsForQuestion(q.id, this.aiSuggestions).length === 0) {
           Text('未发现重点问题')
             .fontSize(10)
-            .fontColor(MisakaColors.TEXT_SUB)
-            .backgroundColor(MisakaColors.MUTED)
+            .fontColor(this.themeColors().TEXT_SUB)
+            .backgroundColor(this.themeColors().MUTED)
             .borderRadius(4)
             .padding({ left: 6, right: 6, top: 2, bottom: 2 })
         }
@@ -682,8 +688,8 @@ export struct ImportPage {
       if (shouldApplyAiAnalysis(q)) {
         Text('解析待补')
           .fontSize(10)
-          .fontColor(MisakaColors.AMBER)
-          .backgroundColor(MisakaColors.AMBER_SOFT)
+          .fontColor(this.themeColors().AMBER)
+          .backgroundColor(this.themeColors().AMBER_SOFT)
           .borderRadius(4)
           .padding({ left: 6, right: 6, top: 2, bottom: 2 })
       }
@@ -699,44 +705,44 @@ export struct ImportPage {
           Text(isHardErrorAiSuggestion(suggestion) ? 'AI硬错误' : 'AI建议')
             .fontSize(11)
             .fontWeight(FontWeight.Medium)
-            .fontColor(isHardErrorAiSuggestion(suggestion) ? MisakaColors.RED : MisakaColors.AMBER)
-            .backgroundColor(isHardErrorAiSuggestion(suggestion) ? MisakaColors.RED_SOFT : MisakaColors.AMBER_SOFT)
+            .fontColor(isHardErrorAiSuggestion(suggestion) ? this.themeColors().RED : this.themeColors().AMBER)
+            .backgroundColor(isHardErrorAiSuggestion(suggestion) ? this.themeColors().RED_SOFT : this.themeColors().AMBER_SOFT)
             .borderRadius(4)
             .padding({ left: 6, right: 6, top: 2, bottom: 2 })
           Text(suggestion.issueTypes.join('、').length > 0
             ? suggestion.issueTypes.join('、') : (suggestion.status === 'error' ? 'error' : 'warning'))
             .fontSize(11)
-            .fontColor(MisakaColors.TEXT_TERTIARY)
+            .fontColor(this.themeColors().TEXT_TERTIARY)
           Blank()
           Text(suggestion.suggestedType !== null ? suggestedTypeLabel(suggestion.suggestedType ?? '') : '')
             .fontSize(11)
-            .fontColor(MisakaColors.TEXT_TERTIARY)
+            .fontColor(this.themeColors().TEXT_TERTIARY)
         }
         .width('100%')
         if (suggestion.reason.length > 0) {
           Text(`原因：${suggestion.reason}`)
             .fontSize(12)
-            .fontColor(MisakaColors.TEXT)
+            .fontColor(this.themeColors().TEXT)
             .width('100%')
         }
         if (suggestion.suggestion.length > 0) {
           Text(`建议：${suggestion.suggestion}`)
             .fontSize(12)
-            .fontColor(MisakaColors.TEXT_SUB)
+            .fontColor(this.themeColors().TEXT_SUB)
             .width('100%')
         }
         Text(aiSuggestionApplySummary(suggestion).length > 0
           ? `${canApplyAiSuggestion(suggestion) ? '可采纳' : '建议内容'}：${aiSuggestionApplySummary(suggestion)}`
           : (canApplyAiSuggestion(suggestion) ? '可采纳' : '需人工确认'))
           .fontSize(12)
-          .fontColor(canApplyAiSuggestion(suggestion) ? MisakaColors.PRIMARY : MisakaColors.TEXT_TERTIARY)
+          .fontColor(canApplyAiSuggestion(suggestion) ? this.themeColors().PRIMARY : this.themeColors().TEXT_TERTIARY)
           .width('100%')
         if (canApplyAiSuggestion(suggestion)) {
           Text('采纳建议')
             .fontSize(13)
             .fontWeight(FontWeight.Medium)
-            .fontColor(MisakaColors.ON_BRAND)
-            .backgroundColor(MisakaColors.PRIMARY)
+            .fontColor(this.themeColors().ON_BRAND)
+            .backgroundColor(this.themeColors().PRIMARY)
             .borderRadius(16)
             .padding({ left: 14, right: 14, top: 7, bottom: 7 })
             .alignSelf(ItemAlign.Start)
@@ -746,14 +752,14 @@ export struct ImportPage {
         } else {
           Text('需人工确认（不可自动采纳）')
             .fontSize(11)
-            .fontColor(MisakaColors.RED)
+            .fontColor(this.themeColors().RED)
             .width('100%')
         }
       }
       .padding(10)
       .borderRadius(10)
-      .backgroundColor(MisakaColors.CARD)
-      .border({ width: 1, color: MisakaColors.AMBER_SOFT })
+      .backgroundColor(this.themeColors().CARD)
+      .border({ width: 1, color: this.themeColors().AMBER_SOFT })
       .width('100%')
       .alignItems(HorizontalAlign.Start)
     }, (suggestion: AiReviewSuggestion): string => `${q.id}-${suggestion.questionId}-${suggestion.suggestedAnswer.join('')}`)
@@ -765,28 +771,28 @@ export struct ImportPage {
       Row({ space: 8 }) {
         Text(this.typeLabel(q.type))
           .fontSize(11)
-          .fontColor(MisakaColors.ON_BRAND)
+          .fontColor(this.themeColors().ON_BRAND)
           .backgroundColor(this.typeBadgeColor(q.type))
           .borderRadius(4)
           .padding({ left: 6, right: 6, top: 2, bottom: 2 })
         Text(`第 ${q.number.length > 0 ? q.number : String(index + 1)} 题`)
           .fontSize(11)
-          .fontColor(MisakaColors.TEXT_SUB)
+          .fontColor(this.themeColors().TEXT_SUB)
         if (q.images.length > 0) {
           Text(`图×${q.images.length}`)
             .fontSize(11)
-            .fontColor(MisakaColors.WARN)
+            .fontColor(this.themeColors().WARN)
         }
         Blank()
         Text('编辑')
           .fontSize(12)
-          .fontColor(MisakaColors.PRIMARY)
+          .fontColor(this.themeColors().PRIMARY)
           .onClick(() => {
             this.openEditor(index);
           })
         Text('删除')
           .fontSize(12)
-          .fontColor(MisakaColors.RED)
+          .fontColor(this.themeColors().RED)
           .onClick(() => {
             this.removeQuestion(index);
           })
@@ -802,12 +808,12 @@ export struct ImportPage {
           Column({ space: 3 }) {
             Text(`${option.key}. ${option.text}`)
               .fontSize(13)
-              .fontColor(MisakaColors.TEXT)
+              .fontColor(this.themeColors().TEXT)
               .width('100%')
             if (option.analysis.length > 0) {
               Text(option.analysis)
                 .fontSize(12)
-                .fontColor(MisakaColors.TEXT_SUB)
+                .fontColor(this.themeColors().TEXT_SUB)
                 .width('100%')
                 .padding({ left: 18 })
             }
@@ -819,18 +825,18 @@ export struct ImportPage {
       if (q.answer.length > 0) {
         Text(`答案：${q.answer.join('、')}`)
           .fontSize(12)
-          .fontColor(MisakaColors.GREEN)
+          .fontColor(this.themeColors().GREEN)
           .width('100%')
       } else {
         Text('未识别到答案')
           .fontSize(12)
-          .fontColor(MisakaColors.RED)
+          .fontColor(this.themeColors().RED)
           .width('100%')
       }
       if (q.analysis.trim().length > 0) {
         Text(`总解析：${q.analysis}`)
           .fontSize(12)
-          .fontColor(MisakaColors.TEXT_SUB)
+          .fontColor(this.themeColors().TEXT_SUB)
           .width('100%')
       }
       if (this.aiReviewedIds.indexOf(q.id) >= 0 || this.aiAnalysisAppliedIds.indexOf(q.id) >= 0 ||
@@ -841,7 +847,7 @@ export struct ImportPage {
     }
     .padding(10)
     .borderRadius(10)
-    .backgroundColor(MisakaColors.MUTED)
+    .backgroundColor(this.themeColors().MUTED)
     .width('100%')
     .alignItems(HorizontalAlign.Start)
   }
@@ -854,14 +860,14 @@ export struct ImportPage {
         .fontWeight(FontWeight.Bold)
       Text('题型')
         .fontSize(12)
-        .fontColor(MisakaColors.TEXT_SUB)
+        .fontColor(this.themeColors().TEXT_SUB)
         .alignSelf(ItemAlign.Start)
       Row({ space: 8 }) {
         ForEach(this.typeOrder, (type: string, typeIndex?: number) => {
           Text(this.typeLabel(type))
             .fontSize(13)
-            .fontColor(this.editTypeIndex === typeIndex ? MisakaColors.ON_BRAND : MisakaColors.TEXT)
-            .backgroundColor(this.editTypeIndex === typeIndex ? MisakaColors.PRIMARY : MisakaColors.MUTED)
+            .fontColor(this.editTypeIndex === typeIndex ? this.themeColors().ON_BRAND : this.themeColors().TEXT)
+            .backgroundColor(this.editTypeIndex === typeIndex ? this.themeColors().PRIMARY : this.themeColors().MUTED)
             .borderRadius(14)
             .padding({ left: 12, right: 12, top: 5, bottom: 5 })
             .onClick(() => {
@@ -872,7 +878,7 @@ export struct ImportPage {
       }
       Text('题干')
         .fontSize(12)
-        .fontColor(MisakaColors.TEXT_SUB)
+        .fontColor(this.themeColors().TEXT_SUB)
         .alignSelf(ItemAlign.Start)
       TextArea({ text: this.editStem, placeholder: '题干文本' })
         .height(88)
@@ -883,7 +889,7 @@ export struct ImportPage {
         })
       Text('答案（多个用顿号或逗号分隔）')
         .fontSize(12)
-        .fontColor(MisakaColors.TEXT_SUB)
+        .fontColor(this.themeColors().TEXT_SUB)
         .alignSelf(ItemAlign.Start)
       TextInput({ text: this.editAnswer, placeholder: '如 A 或 A、B、C' })
         .fontSize(13)
@@ -896,7 +902,7 @@ export struct ImportPage {
           Column({ space: 4 }) {
             Text(`${option.key}. ${option.text}`)
               .fontSize(13)
-              .fontColor(MisakaColors.TEXT)
+              .fontColor(this.themeColors().TEXT)
               .width('100%')
             TextArea({ text: this.editOptionAnalyses[index ?? 0], placeholder: `${option.key} 项解析` })
               .height(64)
@@ -911,7 +917,7 @@ export struct ImportPage {
       }
       Text('总解析')
         .fontSize(12)
-        .fontColor(MisakaColors.TEXT_SUB)
+        .fontColor(this.themeColors().TEXT_SUB)
         .alignSelf(ItemAlign.Start)
       TextArea({ text: this.editAnalysis, placeholder: '填写总解析' })
         .height(72)
@@ -936,13 +942,13 @@ export struct ImportPage {
             ? `生成中：…${this.editAiStream.substring(Math.max(0, this.editAiStream.length - 160))}`
             : 'AI 正在根据题干、选项和答案生成解析建议，请稍候。')
             .fontSize(11)
-            .fontColor(MisakaColors.TEXT_SUB)
+            .fontColor(this.themeColors().TEXT_SUB)
             .width('100%')
         }
         if (this.editAiError.length > 0) {
           Text(`AI 补解析失败：${this.editAiError}`)
             .fontSize(11)
-            .fontColor(MisakaColors.RED)
+            .fontColor(this.themeColors().RED)
             .width('100%')
         }
         if (this.editAiSuggestion !== null) {
@@ -950,13 +956,13 @@ export struct ImportPage {
             Text('AI 建议解析')
               .fontSize(13)
               .fontWeight(FontWeight.Medium)
-              .fontColor(MisakaColors.TEXT)
+              .fontColor(this.themeColors().TEXT)
             if (this.isEditorChoice()) {
               ForEach(this.editOptions, (option: Option) => {
                 if ((this.editAiSuggestion?.optionAnalysisForKey(option.key) ?? '').length > 0) {
                   Text(`${option.key} 项：${this.editAiSuggestion?.optionAnalysisForKey(option.key) ?? ''}`)
                     .fontSize(12)
-                    .fontColor(MisakaColors.TEXT_SUB)
+                    .fontColor(this.themeColors().TEXT_SUB)
                     .width('100%')
                 }
               }, (option: Option): string => option.key)
@@ -964,14 +970,14 @@ export struct ImportPage {
             if (this.editAiSuggestion.analysis.length > 0) {
               Text(`总解析：${this.editAiSuggestion.analysis}`)
                 .fontSize(12)
-                .fontColor(MisakaColors.TEXT_SUB)
+                .fontColor(this.themeColors().TEXT_SUB)
                 .width('100%')
             }
             Text('采纳到解析')
               .fontSize(13)
               .fontWeight(FontWeight.Medium)
-              .fontColor(MisakaColors.ON_BRAND)
-              .backgroundColor(MisakaColors.PRIMARY)
+              .fontColor(this.themeColors().ON_BRAND)
+              .backgroundColor(this.themeColors().PRIMARY)
               .borderRadius(16)
               .padding({ left: 14, right: 14, top: 7, bottom: 7 })
               .alignSelf(ItemAlign.Start)
@@ -981,7 +987,7 @@ export struct ImportPage {
           }
           .padding(10)
           .borderRadius(10)
-          .backgroundColor(MisakaColors.MUTED)
+          .backgroundColor(this.themeColors().MUTED)
           .width('100%')
           .alignItems(HorizontalAlign.Start)
         }
@@ -989,8 +995,8 @@ export struct ImportPage {
       Row({ space: 12 }) {
         Button('取消')
           .layoutWeight(1)
-          .backgroundColor(MisakaColors.MUTED)
-          .fontColor(MisakaColors.TEXT)
+          .backgroundColor(this.themeColors().MUTED)
+          .fontColor(this.themeColors().TEXT)
           .onClick(() => {
             this.editingIndex = -1;
           })
@@ -1004,7 +1010,7 @@ export struct ImportPage {
     }
     .padding(16)
     .borderRadius(16)
-    .backgroundColor(MisakaColors.CARD)
+    .backgroundColor(this.themeColors().CARD)
     .width('86%')
   }
 
@@ -1019,8 +1025,8 @@ export struct ImportPage {
         })
       Button(this.showPaste ? '收起粘贴' : '粘贴文本')
         .layoutWeight(1)
-        .backgroundColor(MisakaColors.MUTED)
-        .fontColor(MisakaColors.TEXT)
+        .backgroundColor(this.themeColors().MUTED)
+        .fontColor(this.themeColors().TEXT)
         .enabled(!this.busy)
         .onClick(() => {
           this.showPaste = !this.showPaste;
@@ -1030,8 +1036,8 @@ export struct ImportPage {
     Row({ space: 8 }) {
       Button('内置示例 docx')
         .layoutWeight(1)
-        .backgroundColor(MisakaColors.MUTED)
-        .fontColor(MisakaColors.TEXT)
+        .backgroundColor(this.themeColors().MUTED)
+        .fontColor(this.themeColors().TEXT)
         .fontSize(12)
         .enabled(!this.busy)
         .onClick(() => {
@@ -1039,8 +1045,8 @@ export struct ImportPage {
         })
       Button('测试 docx')
         .layoutWeight(1)
-        .backgroundColor(MisakaColors.MUTED)
-        .fontColor(MisakaColors.TEXT)
+        .backgroundColor(this.themeColors().MUTED)
+        .fontColor(this.themeColors().TEXT)
         .fontSize(12)
         .enabled(!this.busy)
         .onClick(() => {
@@ -1048,8 +1054,8 @@ export struct ImportPage {
         })
       Button('测试 xlsx')
         .layoutWeight(1)
-        .backgroundColor(MisakaColors.MUTED)
-        .fontColor(MisakaColors.TEXT)
+        .backgroundColor(this.themeColors().MUTED)
+        .fontColor(this.themeColors().TEXT)
         .fontSize(12)
         .enabled(!this.busy)
         .onClick(() => {
@@ -1092,7 +1098,7 @@ export struct ImportPage {
           if (this.sharedFileName.length > 0) {
             Text(this.sharedFileName)
               .fontSize(14)
-              .fontColor(MisakaColors.TEXT_SUB)
+              .fontColor(this.themeColors().TEXT_SUB)
               .maxLines(1)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
               .width('100%')
@@ -1114,7 +1120,7 @@ export struct ImportPage {
         }
         Text(this.statusText)
           .fontSize(12)
-          .fontColor(MisakaColors.TEXT_SUB)
+          .fontColor(this.themeColors().TEXT_SUB)
           .width('100%')
           .maxLines(3)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -1205,6 +1211,6 @@ export struct ImportPage {
     }
     .width('100%')
     .height('100%')
-    .backgroundColor(MisakaColors.MUTED)
+    .backgroundColor(this.themeColors().MUTED)
   }
 }

@@ -6,16 +6,24 @@ import { PracticeContinuation } from '../state/PracticeContinuation';
  * 共享组件用 @Component（@Prop 状态可响应；全局 @Builder 按值传参不刷新，勿回退）。
  */
 import { router, mediaquery } from '@kit.ArkUI';
+import { common } from '@kit.AbilityKit';
+import { util } from '@kit.ArkTS';
 import { QuizRepository } from '../state/QuizRepository';
 import { Question, QuestionType, Option, QuestionImage } from '../domain/Models';
-import { hasStructuredAnswers } from '../importer/model/MultiBlankSupport';
+import { hasStructuredAnswers, cloneQuestion } from '../importer/model/MultiBlankSupport';
 import { PracticeSessionCore, PRACTICE_MODE_BATCH, PRACTICE_MODE_INSTANT } from '../state/PracticeSessionCore';
 import { parseQuickEditAnswer } from '../state/AnswerJudge';
+import { formatJudgeAnswer, resolveJudgeOption } from '../importer/model/JudgeAnswer';
 import { practiceDisplayOptions, PracticeDisplayOption, practiceAnswersForDisplay } from '../state/OptionShuffle';
 import { MisakaAiClient } from '../ai/MisakaAiClient';
+import { parseAiAnswerMarkdown } from '../ai/AiAnswerMarkdown';
 import { AiSingleQuestionAnalysis, AiStreamCallback } from '../ai/AiTypes';
 import { aiDisplayQuestionWithAnswer, aiConfidenceLabel } from '../ai/AiSuggestions';
 import { appendAiReasoningPreview } from '../ai/AiSse';
+import { AiSingleQuestionCache } from '../ai/AiSingleQuestionCache';
+import { AiQuestionTurn, isCompleteSingleQuestionAnalysis, singleQuestionAiCacheKey } from '../ai/AiSingleQuestionCacheCodec';
+import { handleQuestionPageKey } from './common/QuestionPageKeys';
+import { AiAnswerMarkdownView } from './common/AiAnswerMarkdownView';
 import {
   MisakaColors, TypeBadge, PillButton, ChoiceCard, AnswerResultBlock, InfoNotice, StatusChip, AiReasoningLine,
   OptionAnalysisText
@@ -24,6 +32,12 @@ import {
 @Entry
 @Component
 struct PracticePage {
+
+  @StorageProp('quizThemeMode') themeMode: string = 'light';
+
+  private themeColors(): MisakaColors {
+    return MisakaColors.forMode(this.themeMode);
+  }
   private repo: QuizRepository = QuizRepository.getInstance();
   private session: PracticeSessionCore = QuizRepository.getInstance().practice;
   @StorageLink('continuationBusy') continuationBusy: boolean = false;
@@ -47,13 +61,15 @@ struct PracticePage {
   @State aiQuestionReasoning: string = '';
   @State freeAskExpanded: boolean = false;
   @State freeAskInput: string = '';
-  @State freeAskResponse: string = '';
+  @State freeAskHistory: AiQuestionTurn[] = [];
   @State freeAskError: string = '';
   @State freeAskLoading: boolean = false;
   @State freeAskStream: string = '';
   private aiStateKey: string = '';
   private aiRequestGeneration: number = 0;
   private autoNextTimer: number = -1;
+  private pageVisible: boolean = false;
+  private finishDialogOpen: boolean = false;
   // 阔折叠双栏断点监听（对齐 Index wideListener 模式）：答题中折叠/展开需实时切换单双栏，
   // aboutToAppear 一次性读 display 宽度会在折叠切换后留下陈旧布局（题列被挤成一条）。
   private wideListener: mediaquery.MediaQueryListener | null = null;
@@ -73,10 +89,11 @@ struct PracticePage {
       this.aiQuestionReasoning = '';
       this.freeAskExpanded = false;
       this.freeAskInput = '';
-      this.freeAskResponse = '';
+      this.freeAskHistory = [];
       this.freeAskError = '';
       this.freeAskLoading = false;
       this.freeAskStream = '';
+      this.restoreCachedAiForCurrent();
     }
   }
 
@@ -91,7 +108,6 @@ struct PracticePage {
   private runSingleQuestionAiAnalysis(): void {
     if (!this.repo.isAiConfigured()) {
       this.aiQuestionError = '请先在 我的 → AI 设置 中填写 API 地址、API Key 和模型名称。';
-      this.aiQuestionAnalysis = null;
       return;
     }
     if (this.aiQuestionLoading) {
@@ -108,22 +124,35 @@ struct PracticePage {
       ? this.session.lastResult.userAnswer.slice() : this.session.selectedAnswer.slice();
     const requestKey = this.sessionKey();
     const requestGeneration = this.aiRequestGeneration;
-    const view = aiDisplayQuestionWithAnswer(question, this.currentDisplayOptions(), userAnswer);
+    const bankId = this.session.bankIdAt(this.session.index);
+    const displayOptions = this.currentDisplayOptions();
+    const questionSnapshot = cloneQuestion(question);
+    const cacheFilesDir = this.cacheFilesDir();
+    const requestToken = AiSingleQuestionCache.beginRequest(bankId, questionSnapshot, displayOptions, userAnswer);
+    const view = aiDisplayQuestionWithAnswer(question, displayOptions, userAnswer);
     MisakaAiClient.analyzeSingleQuestion(this.repo.settings.aiApiBaseUrl, this.repo.settings.aiApiKey,
       this.repo.settings.aiModelName, view.question, view.userAnswer, (chunk: string): void => {
         if (requestKey !== this.sessionKey() || requestGeneration !== this.aiRequestGeneration) { return; }
         this.aiQuestionReasoning = appendAiReasoningPreview(this.aiQuestionReasoning, chunk);
       }, this.repo.settings.aiTimeoutSeconds)
       .then((analysis: AiSingleQuestionAnalysis): void => {
+        const valid = isCompleteSingleQuestionAnalysis(analysis);
+        if (valid) {
+          AiSingleQuestionCache.save(cacheFilesDir, bankId, questionSnapshot, displayOptions, userAnswer,
+            analysis, requestToken);
+        }
         if (requestKey !== this.sessionKey() || requestGeneration !== this.aiRequestGeneration) { return; }
-        this.aiQuestionAnalysis = analysis;
-        this.aiQuestionError = '';
+        if (valid) {
+          this.aiQuestionAnalysis = analysis;
+          this.aiQuestionError = '';
+        } else {
+          this.aiQuestionError = 'AI 未返回有效解析。';
+        }
         this.aiQuestionLoading = false;
         this.aiQuestionReasoning = '';
       })
       .catch((err: Error): void => {
         if (requestKey !== this.sessionKey() || requestGeneration !== this.aiRequestGeneration) { return; }
-        this.aiQuestionAnalysis = null;
         this.aiQuestionError = err.message.length > 0 ? err.message : 'AI 分析失败，请检查接口配置或网络。';
         this.aiQuestionLoading = false;
         this.aiQuestionReasoning = '';
@@ -147,14 +176,21 @@ struct PracticePage {
     if (question === null) {
       return;
     }
+    const display = this.currentDisplayOptions();
+    const key = singleQuestionAiCacheKey(this.session.bankIdAt(this.session.index), question, display, this.currentAiUserAnswer());
+    const filesDir = this.cacheFilesDir();
+    const id = util.generateRandomUUID(true);
+    if (!AiSingleQuestionCache.saveTurn(filesDir, key, new AiQuestionTurn(id, text))) {
+      this.freeAskError = '问题未能保存，请重试。';
+      return;
+    }
     this.freeAskLoading = true;
     this.freeAskError = '';
-    this.freeAskResponse = '';
     this.freeAskStream = '';
     this.freeAskInput = '';
     const requestKey = this.sessionKey();
     const requestGeneration = this.aiRequestGeneration;
-    const view = aiDisplayQuestionWithAnswer(question, this.currentDisplayOptions(), []);
+    const view = aiDisplayQuestionWithAnswer(question, display, []);
     MisakaAiClient.freeAskStreaming(this.repo.settings.aiApiBaseUrl, this.repo.settings.aiApiKey,
       this.repo.settings.aiModelName, view.question, text,
       new AiStreamCallback((): void => {
@@ -164,15 +200,23 @@ struct PracticePage {
       }, (_full: string): void => {
       }), this.repo.settings.aiTimeoutSeconds)
       .then((full: string): void => {
+        const turn = new AiQuestionTurn(id, text, full);
+        const hasReply = full.trim().length > 0;
+        const saved = hasReply && AiSingleQuestionCache.saveTurn(filesDir, key, turn);
         if (requestKey !== this.sessionKey() || requestGeneration !== this.aiRequestGeneration) { return; }
-        this.freeAskStream = full;
-        this.freeAskResponse = full.trim().length > 0 ? full.trim() : 'AI 未返回有效回答。';
+        if (!hasReply) {
+          this.freeAskError = 'AI 未返回有效回答。';
+        } else if (!saved) {
+          this.freeAskHistory = this.freeAskHistory.map((item: AiQuestionTurn): AiQuestionTurn => item.id === id ? turn : item);
+          this.freeAskError = '回答未能保存。';
+        }
+        this.freeAskStream = '';
         this.freeAskLoading = false;
-        })
+      })
       .catch((err: Error): void => {
         if (requestKey !== this.sessionKey() || requestGeneration !== this.aiRequestGeneration) { return; }
-        this.freeAskResponse = '';
         this.freeAskError = err.message.length > 0 ? err.message : '提问失败，请检查接口配置或网络。';
+        this.freeAskStream = '';
         this.freeAskLoading = false;
         });
   }
@@ -180,6 +224,49 @@ struct PracticePage {
   private sessionKey(): string {
     const key = this.session.currentSessionKey();
     return key !== null ? key : '';
+  }
+
+  private cacheFilesDir(): string {
+    const fromRepo = this.repo.filesDir();
+    if (fromRepo.length > 0) {
+      return fromRepo;
+    }
+    const host = this.getUIContext().getHostContext() as common.UIAbilityContext | undefined;
+    return host !== undefined ? host.filesDir : '';
+  }
+
+  private currentAiUserAnswer(): string[] {
+    return this.session.lastResult !== null
+      ? this.session.lastResult.userAnswer.slice() : this.session.selectedAnswer.slice();
+  }
+
+  private restoreAskHistory(changedKey: string = ''): void {
+    const question = this.session.currentQuestion();
+    if (question === null || !this.freeAskExpanded || !this.canShowAiPanels()) { return; }
+    const key = singleQuestionAiCacheKey(this.session.bankIdAt(this.session.index), question,
+      this.currentDisplayOptions(), this.currentAiUserAnswer());
+    if (changedKey.length === 0 || changedKey === key) {
+      this.freeAskHistory = AiSingleQuestionCache.history(this.cacheFilesDir(), key);
+    }
+  }
+
+  private restoreCachedAiForCurrent(): void {
+    if (!this.canShowAiPanels()) {
+      this.aiQuestionAnalysis = null;
+      return;
+    }
+    const question = this.session.currentQuestion();
+    if (question === null) {
+      this.aiQuestionAnalysis = null;
+      return;
+    }
+    this.aiQuestionAnalysis = AiSingleQuestionCache.load(
+      this.cacheFilesDir(),
+      this.session.bankIdAt(this.session.index),
+      question,
+      this.currentDisplayOptions(),
+      this.currentAiUserAnswer()
+    );
   }
 
   private isSubmittedNow(): boolean {
@@ -198,15 +285,15 @@ struct PracticePage {
     if (question === null) {
       return [];
     }
-    const options = practiceDisplayOptions(question, (this.session.shuffleEnabled ?? this.repo.settings.practiceOptionShuffleEnabled),
+    return practiceDisplayOptions(question, (this.session.shuffleEnabled ?? this.repo.settings.practiceOptionShuffleEnabled),
       this.session.optionShuffleSeed, this.sessionKey());
-    if (options.length === 0 && question.type === QuestionType.JUDGE) {
-      return [new PracticeDisplayOption('A', 'A', '正确'), new PracticeDisplayOption('B', 'B', '错误')];
-    }
-    return options;
   }
 
   private isSelectedKey(option: PracticeDisplayOption): boolean {
+    const question = this.session.currentQuestion();
+    if (question !== null && question.type === QuestionType.JUDGE) {
+      return resolveJudgeOption(this.session.selectedAnswer, question.options)?.key === option.originalKey;
+    }
     return this.session.selectedAnswer.some((value): boolean => value.trim().toUpperCase() === option.originalKey.trim().toUpperCase());
   }
 
@@ -214,7 +301,9 @@ struct PracticePage {
     if (!reveal) {
       return 'idle';
     }
-    const isCorrectKey = question.answer.some((value): boolean => value.trim().toUpperCase() === option.originalKey.trim().toUpperCase());
+    const isCorrectKey = question.type === QuestionType.JUDGE
+      ? resolveJudgeOption(question.answer, question.options)?.key === option.originalKey
+      : question.answer.some((value): boolean => value.trim().toUpperCase() === option.originalKey.trim().toUpperCase());
     if (isCorrectKey) {
       return 'correct';
     }
@@ -241,11 +330,15 @@ struct PracticePage {
     return this.session.reciteMode ?? this.repo.settings.practiceReciteModeEnabled;
   }
 
-  private goNext(): void {
+  private cancelAutoNext(): void {
     if (this.autoNextTimer >= 0) {
       clearTimeout(this.autoNextTimer);
       this.autoNextTimer = -1;
     }
+  }
+
+  private goNext(): void {
+    this.cancelAutoNext();
     this.session.nextQuestion();
     this.syncTextMirrors();
     this.resetAiIfQuestionChanged();
@@ -253,10 +346,7 @@ struct PracticePage {
   }
 
   private goPrev(): void {
-    if (this.autoNextTimer >= 0) {
-      clearTimeout(this.autoNextTimer);
-      this.autoNextTimer = -1;
-    }
+    this.cancelAutoNext();
     this.session.previousQuestion();
     this.syncTextMirrors();
     this.resetAiIfQuestionChanged();
@@ -272,6 +362,7 @@ struct PracticePage {
       return;
     }
     const result = this.session.submitQuestion();
+    this.restoreCachedAiForCurrent();
     this.bump();
     if (allowAutoNext && result !== null && result.correct && this.repo.settings.practiceAutoNextEnabled) {
       const submittedKey = this.session.currentSessionKey();
@@ -334,10 +425,15 @@ struct PracticePage {
   }
 
   onPageShow(): void {
+    this.pageVisible = true;
     PracticeContinuation.get()?.setAvailable(!this.completed && this.session.questions.length > 0 && !this.continuationBusy);
+    if (!this.aiQuestionLoading && this.aiQuestionAnalysis === null && this.aiQuestionError.length === 0) {
+      this.restoreCachedAiForCurrent();
+    }
   }
 
   onPageHide(): void {
+    this.pageVisible = false;
     PracticeContinuation.get()?.setAvailable(false);
     this.repo.persist();
   }
@@ -349,6 +445,8 @@ struct PracticePage {
     }
     this.getUIContext().showAlertDialog({
       message: '结束本次练习？未提交的题不会计分。',
+      onWillAppear: (): void => { this.finishDialogOpen = true; },
+      onDidDisappear: (): void => { this.finishDialogOpen = false; },
       primaryButton: { value: '结束练习', action: (): void => { this.completePractice(false); } },
       secondaryButton: { value: '继续答题', action: (): void => {} }
     });
@@ -390,35 +488,35 @@ struct PracticePage {
   private sheetGridColor(index: number): ResourceColor {
     const state = this.sheetStateAt(index);
     if (state === 'correct') {
-      return MisakaColors.GREEN;
+      return this.themeColors().GREEN;
     }
     if (state === 'wrong') {
-      return MisakaColors.RED;
+      return this.themeColors().RED;
     }
     if (state === 'subjective') {
-      return MisakaColors.AMBER;
+      return this.themeColors().AMBER;
     }
     if (state === 'draft') {
-      return MisakaColors.PRIMARY;
+      return this.themeColors().PRIMARY;
     }
-    return MisakaColors.TEXT;
+    return this.themeColors().TEXT;
   }
 
   private sheetGridBg(index: number): ResourceColor {
     const state = this.sheetStateAt(index);
     if (state === 'correct') {
-      return MisakaColors.GREEN_SOFT;
+      return this.themeColors().GREEN_SOFT;
     }
     if (state === 'wrong') {
-      return MisakaColors.RED_SOFT;
+      return this.themeColors().RED_SOFT;
     }
     if (state === 'subjective') {
-      return MisakaColors.AMBER_SOFT;
+      return this.themeColors().AMBER_SOFT;
     }
     if (state === 'draft') {
-      return MisakaColors.PRIMARY_SOFT;
+      return this.themeColors().PRIMARY_SOFT;
     }
-    return MisakaColors.CARD;
+    return this.themeColors().CARD;
   }
 
   private saveQuickEdit(): void {
@@ -452,6 +550,9 @@ struct PracticePage {
   }
 
   private reciteAnswerText(question: Question): string {
+    if (question.type === QuestionType.JUDGE) {
+      return formatJudgeAnswer(question.answer, question.options) || '未识别答案';
+    }
     if (hasStructuredAnswers(question)) {
       const expected = question.blankAnswers.map((blanks): string => blanks[0]).join(' / ');
       return expected.length > 0 ? expected : '（无参考答案）';
@@ -464,11 +565,16 @@ struct PracticePage {
       const answer = practiceAnswersForDisplay(question.answer, displayOptions).join(' / ');
       return answer.length > 0 ? answer : '（无参考答案）';
     }
-    return this.session.lastResult !== null ? this.session.lastResult.answerText : this.reciteAnswerText(question);
+    return question.type !== QuestionType.JUDGE && this.session.lastResult !== null
+      ? this.session.lastResult.answerText : this.reciteAnswerText(question);
   }
 
   private resultUserAnswerText(question: Question, displayOptions: PracticeDisplayOption[]): string {
     const answers = this.session.lastResult !== null ? this.session.lastResult.userAnswer : [];
+    if (question.type === QuestionType.JUDGE) {
+      const answer = formatJudgeAnswer(answers, question.options) || answers.join('、');
+      return answer.length > 0 ? `你的答案：${answer}` : '未作答';
+    }
     const displayed = question.type === QuestionType.SINGLE || question.type === QuestionType.MULTIPLE
       ? practiceAnswersForDisplay(answers, displayOptions) : answers;
     return displayed.length > 0 ? `你的答案：${displayed.join('、')}` : '未作答';
@@ -484,12 +590,36 @@ struct PracticePage {
     return this.session.index < maxIndex;
   }
 
+  private canGoPrev(): boolean {
+    const minIndex = this.session.mode === PRACTICE_MODE_BATCH ? this.session.batchStartIndex() : 0;
+    return this.session.index > minIndex;
+  }
+
+  private onPageKey(event: KeyEvent): boolean {
+    if (!this.pageVisible || this.completed || this.continuationBusy || this.session.questions.length === 0 ||
+      this.showSheet || this.showQuickEdit || this.finishDialogOpen) {
+      return false;
+    }
+    return handleQuestionPageKey(event, (forward: boolean): void => {
+      if (forward && this.canGoNext()) {
+        this.goNext();
+      } else if (!forward && this.canGoPrev()) {
+        this.goPrev();
+      }
+    }, (forward: boolean): void => {
+      if (forward ? this.canGoNext() : this.canGoPrev()) {
+        this.cancelAutoNext();
+      }
+    });
+  }
+
   aboutToAppear(): void {
     if (this.session.questions.length === 0) {
       router.back();
       return;
     }
     if (!this.repo.preparePracticeView()) { router.back(); return; }
+    AiSingleQuestionCache.onHistoryChanged = (key: string): void => { this.restoreAskHistory(key); };
     this.repo.beforeContinuation = (): void => {
       this.showQuickEdit = false;
       this.showSheet = false;
@@ -501,6 +631,7 @@ struct PracticePage {
     };
     this.aiStateKey = this.sessionKey();
     this.syncTextMirrors();
+    this.restoreCachedAiForCurrent();
     this.wideListener = mediaquery.matchMediaSync('(min-width: 540vp)');
     this.isWide = this.wideListener.matches;
     this.wideListener.on('change', (result: mediaquery.MediaQueryResult): void => {
@@ -510,6 +641,7 @@ struct PracticePage {
   }
 
   aboutToDisappear(): void {
+    AiSingleQuestionCache.onHistoryChanged = (_key: string): void => {};
     this.repo.beforeContinuation = (): void => {};
     this.aiRequestGeneration += 1;
     if (this.autoNextTimer >= 0) {
@@ -524,7 +656,7 @@ struct PracticePage {
 
   build() {
     Column() {
-      if (this.continuationBusy) { Text('正在接续练习').fontSize(14).fontColor(MisakaColors.TEXT) }
+      if (this.continuationBusy) { Text('正在接续练习').fontSize(14).fontColor(this.themeColors().TEXT) }
       Column() {
         if (this.completed) {
           this.completedView();
@@ -537,6 +669,7 @@ struct PracticePage {
     .enabled(!this.continuationBusy)
       // ponytail: 同一节点链两个 bindSheet 时第一个打不开（同 BankListPage 回归），拆到内层节点挂
       .bindSheet($$this.showSheet, this.sheetBuilder(), {
+        backgroundColor: this.themeColors().PAPER_SURFACE,
         height: SheetSize.MEDIUM,
         dragBar: true,
         onDisappear: (): void => {
@@ -547,8 +680,12 @@ struct PracticePage {
     .width('100%')
     .height('100%')
     .enabled(!this.continuationBusy)
-    .backgroundColor(MisakaColors.BG)
+    .backgroundColor(this.themeColors().BG)
+    .focusable(true)
+    .defaultFocus(true)
+    .onKeyPreIme((event: KeyEvent): boolean => this.onPageKey(event))
     .bindSheet($$this.showQuickEdit, this.quickEditBuilder(), {
+      backgroundColor: this.themeColors().PAPER_SURFACE,
       height: SheetSize.LARGE,
       dragBar: true
     })
@@ -559,7 +696,7 @@ struct PracticePage {
     Row({ space: 12 }) {
       Text('‹ 退出')
         .fontSize(16)
-        .fontColor(MisakaColors.TEXT)
+        .fontColor(this.themeColors().TEXT)
         .onClick((): void => {
           this.tryExit();
         })
@@ -571,7 +708,7 @@ struct PracticePage {
           if (this.tick >= 0 && this.session.mode === PRACTICE_MODE_BATCH) {
             Text(this.tick >= 0 ? `第 ${this.session.batchGroupNumber()}/${this.session.batchGroupCount()} 组` : '')
               .fontSize(13)
-              .fontColor(MisakaColors.TEXT_SUB)
+              .fontColor(this.themeColors().TEXT_SUB)
           }
         }
         Progress({
@@ -579,21 +716,21 @@ struct PracticePage {
           total: this.tick >= 0 ? Math.max(1, this.session.questions.length) : 1,
           type: ProgressType.Linear
         })
-          .color(MisakaColors.PRIMARY)
+          .color(this.themeColors().PRIMARY)
           .height(4)
       }
       .layoutWeight(1)
       Text('结束练习')
         .fontSize(14)
-        .fontColor(MisakaColors.PRIMARY)
+        .fontColor(this.themeColors().PRIMARY)
         .onClick((): void => { this.finishPractice(); })
-      Text(this.tick >= 0 ? `正确 ${this.session.autoScoredCorrectCount()}` : '')
+      Text(this.tick >= 0 ? `正确率 ${this.session.autoScoredAccuracyPercent()}%` : '')
         .fontSize(13)
-        .fontColor(MisakaColors.GREEN)
+        .fontColor(this.themeColors().GREEN)
       if (!this.isWide) {
         Text('答题卡')
           .fontSize(14)
-          .fontColor(MisakaColors.PRIMARY)
+          .fontColor(this.themeColors().PRIMARY)
           .onClick((): void => {
             this.showSheet = true;
           })
@@ -612,7 +749,7 @@ struct PracticePage {
             this.sheetGrid()
             Text(this.tick >= 0 ? `已答 ${this.session.answeredCount()} · 正确 ${this.session.autoScoredCorrectCount()}` : '')
               .fontSize(12)
-              .fontColor(MisakaColors.TEXT_SUB)
+              .fontColor(this.themeColors().TEXT_SUB)
           }
           .width('100%')
           .padding(12)
@@ -620,7 +757,7 @@ struct PracticePage {
         .scrollBar(BarState.Off)
         .width(300)
         .height('100%')
-        .backgroundColor(MisakaColors.BG)
+        .backgroundColor(this.themeColors().BG)
         Divider()
           .vertical(true)
         Column() {
@@ -638,14 +775,15 @@ struct PracticePage {
     }
   }
 
-  // ponytail: 纯 TS 会话靠 tick 刷新。仅重建题目和操作区，保留答题卡的滚动容器。
+  // 同一题复用 Scroll，换题后从题首开始。
   @Builder
   liveQuestionBody() {
-    if (this.tick % 2 === 0) {
+    ForEach(this.tick >= 0 ? [this.sessionKey()] : [], (_key: string) => {
       this.questionPane()
+    }, (key: string): string => key)
+    if (this.tick % 2 === 0) {
       this.bottomActions()
     } else {
-      this.questionPane()
       this.bottomActions()
     }
   }
@@ -658,12 +796,12 @@ struct PracticePage {
         .fontWeight(FontWeight.Bold)
       Text(`共作答 ${this.completedTotal} 题 · 答对 ${this.completedCorrect} 题`)
         .fontSize(16)
-        .fontColor(MisakaColors.TEXT_SUB)
+        .fontColor(this.themeColors().TEXT_SUB)
       if (this.completedTotal > 0) {
         Text(`正确率 ${Math.round(this.completedCorrect * 100 / this.completedTotal)}%`)
           .fontSize(28)
           .fontWeight(FontWeight.Bold)
-          .fontColor(MisakaColors.PRIMARY)
+          .fontColor(this.themeColors().PRIMARY)
       }
       Row() {
         PillButton({
@@ -680,20 +818,29 @@ struct PracticePage {
   }
 
   @Builder
+  questionFields() {
+    this.questionHeader()
+    this.questionContent(this.currentDisplayOptions())
+  }
+
+  @Builder
   questionPane() {
     if (this.session.questions.length === 0) {
       Column({ space: 12 }) {
         Text('题目已全部斩完')
           .fontSize(16)
-          .fontColor(MisakaColors.TEXT_SUB)
+          .fontColor(this.themeColors().TEXT_SUB)
       }
       .justifyContent(FlexAlign.Center)
       .layoutWeight(1)
     } else {
       Scroll() {
         Column({ space: 12 }) {
-          this.questionHeader();
-          this.questionContent(this.currentDisplayOptions());
+          if (this.tick % 2 === 0) {
+            this.questionFields()
+          } else {
+            this.questionFields()
+          }
         }
         .alignItems(HorizontalAlign.Start)
         .width('100%')
@@ -727,11 +874,11 @@ struct PracticePage {
       TypeBadge({ type: this.currentQuestionType() })
       Text(`第 ${this.session.index + 1}/${this.session.questions.length} 题`)
         .fontSize(14)
-        .fontColor(MisakaColors.TEXT_SUB)
+        .fontColor(this.themeColors().TEXT_SUB)
       Blank()
       Text(this.session.isCurrentFavorited() ? '★ 已收藏' : '☆ 收藏')
         .fontSize(15)
-        .fontColor(this.session.isCurrentFavorited() ? MisakaColors.AMBER : MisakaColors.TEXT_SUB)
+        .fontColor(this.session.isCurrentFavorited() ? this.themeColors().AMBER : this.themeColors().TEXT_SUB)
         .padding(6)
         .onClick((): void => {
           this.session.toggleCurrentFavorite();
@@ -740,18 +887,18 @@ struct PracticePage {
       if (this.repo.settings.practiceSlashEnabled && this.session.canSlashCurrent(true)) {
         Text('✂ 斩题')
           .fontSize(13)
-          .fontColor(MisakaColors.RED)
+          .fontColor(this.themeColors().RED)
           .onClick((): void => {
             this.session.slashCurrent();
             this.syncTextMirrors();
-            this.resetAiIfQuestionChanged();
+            this.resetAiIfQuestionChanged(true);
             this.bump();
           })
       }
       if (this.repo.settings.practiceQuickEditEnabled) {
         Text('✎ 编辑')
           .fontSize(13)
-          .fontColor(MisakaColors.PRIMARY)
+          .fontColor(this.themeColors().PRIMARY)
           .onClick((): void => {
             const question = this.session.currentQuestion();
             if (question === null) {
@@ -786,6 +933,9 @@ struct PracticePage {
             this.aiPanel(displayOptions);
           }
           .width('100%')
+          .padding(this.themeColors().PAPER_SURFACE === undefined ? 0 : 14)
+          .backgroundColor(this.themeColors().PAPER_SURFACE ?? Color.Transparent)
+          .borderRadius(14)
         }
       }, (question: Question, index: number): string => this.session.sessionKeyAt(index) !== null
         ? this.session.sessionKeyAt(index) as string : question.id)
@@ -820,26 +970,26 @@ struct PracticePage {
               Text('AI 参考分析')
                 .fontSize(15)
                 .fontWeight(FontWeight.Medium)
-                .fontColor(MisakaColors.TEXT)
+                .fontColor(this.themeColors().TEXT)
               Blank()
               StatusChip({ label: aiConfidenceLabel(this.aiQuestionAnalysis.confidence), tone: 'primary' })
             }
             .width('100%')
             Text(`参考答案：${this.aiQuestionAnalysis.suggestedAnswer}`)
               .fontSize(14)
-              .fontColor(MisakaColors.TEXT)
+              .fontColor(this.themeColors().TEXT)
               .width('100%')
             if (this.aiQuestionAnalysis.matchesLocalAnswer !== null) {
               Text(this.aiQuestionAnalysis.matchesLocalAnswer ? '与题库答案：一致' : '与题库答案：可能不一致，建议人工确认')
                 .fontSize(12)
-                .fontColor(this.aiQuestionAnalysis.matchesLocalAnswer ? MisakaColors.PRIMARY : MisakaColors.RED)
+                .fontColor(this.aiQuestionAnalysis.matchesLocalAnswer ? this.themeColors().PRIMARY : this.themeColors().RED)
                 .width('100%')
             }
             if (this.aiQuestionAnalysis.needsReview) {
               Text('需要人工确认')
                 .fontSize(12)
                 .fontWeight(FontWeight.Medium)
-                .fontColor(MisakaColors.RED)
+                .fontColor(this.themeColors().RED)
                 .width('100%')
             }
             ForEach(displayOptions, (option: PracticeDisplayOption) => {
@@ -848,7 +998,7 @@ struct PracticePage {
                 Column({ space: 3 }) {
                   Text(`${option.displayKey}. ${option.text}`)
                     .fontSize(14)
-                    .fontColor(MisakaColors.TEXT)
+                    .fontColor(this.themeColors().TEXT)
                     .width('100%')
                   OptionAnalysisText({ reason: this.aiQuestionAnalysis.optionAnalysisForKey(option.displayKey) })
                 }
@@ -859,23 +1009,23 @@ struct PracticePage {
               Text(`总解析：${this.aiQuestionAnalysis.analysis}`)
                 .fontSize(14)
                 .lineHeight(22)
-                .fontColor(MisakaColors.TEXT_SUB)
+                .fontColor(this.themeColors().TEXT_SUB)
                 .width('100%')
             }
             if (this.aiQuestionAnalysis.warning.length > 0) {
               Text(`提示：${this.aiQuestionAnalysis.warning}`)
                 .fontSize(12)
-                .fontColor(MisakaColors.RED)
+                .fontColor(this.themeColors().RED)
                 .width('100%')
             }
             Text('AI 结果仅供参考，不会自动修改题库答案或解析。')
               .fontSize(11)
-              .fontColor(MisakaColors.TEXT_TERTIARY)
+              .fontColor(this.themeColors().TEXT_TERTIARY)
               .width('100%')
           }
           .padding(14)
           .borderRadius(14)
-          .backgroundColor(MisakaColors.CARD)
+          .backgroundColor(this.themeColors().CARD)
           .width('100%')
           .alignItems(HorizontalAlign.Start)
         }
@@ -884,6 +1034,7 @@ struct PracticePage {
           Row() {
             PillButton({ label: '问 AI', primary: false, grow: true, onTap: (): void => {
               this.freeAskExpanded = true;
+              this.restoreAskHistory();
             } })
           }
           .width('100%')
@@ -905,7 +1056,7 @@ struct PracticePage {
           .width('100%')
           Text('收起')
             .fontSize(12)
-            .fontColor(MisakaColors.TEXT_SUB)
+            .fontColor(this.themeColors().TEXT_SUB)
             .onClick((): void => {
               this.freeAskExpanded = false;
             })
@@ -913,8 +1064,8 @@ struct PracticePage {
             if (this.freeAskStream.length > 0) {
               Text(this.freeAskStream.substring(Math.max(0, this.freeAskStream.length - 400)))
                 .fontSize(12)
-                .fontColor(MisakaColors.TEXT_SUB)
-                .backgroundColor(MisakaColors.PRIMARY_SOFT)
+                .fontColor(this.themeColors().TEXT_SUB)
+                .backgroundColor(this.themeColors().PRIMARY_SOFT)
                 .borderRadius(10)
                 .padding(12)
                 .maxLines(8)
@@ -927,24 +1078,22 @@ struct PracticePage {
           if (this.freeAskError.length > 0) {
             InfoNotice({ text: `提问失败：${this.freeAskError}`, warning: true })
           }
-          if (this.freeAskResponse.length > 0) {
+          ForEach(this.freeAskHistory, (turn: AiQuestionTurn) => {
             Column({ space: 6 }) {
-              Text('AI 回答')
+              Text(turn.prompt)
                 .fontSize(14)
                 .fontWeight(FontWeight.Medium)
-                .fontColor(MisakaColors.TEXT)
-              Text(this.freeAskResponse)
-                .fontSize(14)
-                .lineHeight(22)
-                .fontColor(MisakaColors.TEXT_SUB)
-                .width('100%')
+                .fontColor(this.themeColors().TEXT)
+              if (turn.reply.length > 0) {
+                AiAnswerMarkdownView({ blocks: parseAiAnswerMarkdown(turn.reply) })
+              }
             }
             .padding(14)
             .borderRadius(14)
-            .backgroundColor(MisakaColors.CARD)
+            .backgroundColor(this.themeColors().CARD)
             .width('100%')
             .alignItems(HorizontalAlign.Start)
-          }
+          }, (turn: AiQuestionTurn): string => turn.id + (turn.reply.length > 0 ? '-answered' : '-asked'))
         }
       }
       .width('100%')
@@ -958,7 +1107,7 @@ struct PracticePage {
       Text(question.question.length > 0 ? question.question : '（无题干）')
         .fontSize(this.repo.settings.questionFontSizeSp())
         .lineHeight(this.repo.settings.questionLineHeightSp())
-        .fontColor(MisakaColors.TEXT)
+        .fontColor(this.themeColors().TEXT)
         .width('100%')
       ForEach(question.images, (image: QuestionImage) => {
         Image('file://' + image.localPath)
@@ -966,7 +1115,7 @@ struct PracticePage {
           .height(220)
           .objectFit(ImageFit.Contain)
           .borderRadius(10)
-          .backgroundColor(MisakaColors.MUTED)
+          .backgroundColor(this.themeColors().MUTED)
       }, (image: QuestionImage): string => image.id)
     }
     .width('100%')
@@ -985,7 +1134,7 @@ struct PracticePage {
           Row({ space: 10 }) {
             Text(`第 ${blankIndex + 1} 空`)
               .fontSize(14)
-              .fontColor(MisakaColors.TEXT_SUB)
+              .fontColor(this.themeColors().TEXT_SUB)
               .width(56)
             TextInput({
               text: blankIndex < this.blankAnswers.length ? this.blankAnswers[blankIndex] : '',
@@ -1004,9 +1153,9 @@ struct PracticePage {
         if (this.isSubmittedNow()) {
           Text(this.textAnswer.length > 0 ? this.textAnswer : '（未作答）')
             .fontSize(15)
-            .fontColor(MisakaColors.TEXT)
+            .fontColor(this.themeColors().TEXT)
             .padding(12)
-            .backgroundColor(MisakaColors.MUTED)
+            .backgroundColor(this.themeColors().MUTED)
             .borderRadius(10)
             .width('100%')
         } else {
@@ -1072,8 +1221,8 @@ struct PracticePage {
         GridItem() {
           Text(`${index + 1}`)
             .fontSize(15)
-            .fontColor(this.tick >= 0 ? this.sheetGridColor(index) : MisakaColors.TEXT)
-            .backgroundColor(this.tick >= 0 ? this.sheetGridBg(index) : MisakaColors.CARD)
+            .fontColor(this.tick >= 0 ? this.sheetGridColor(index) : this.themeColors().TEXT)
+            .backgroundColor(this.tick >= 0 ? this.sheetGridBg(index) : this.themeColors().CARD)
             .borderRadius(10)
             .width('100%')
             .constraintSize({ maxWidth: 40 })
@@ -1081,7 +1230,7 @@ struct PracticePage {
             .textAlign(TextAlign.Center)
             .border({
               width: this.tick >= 0 && index === this.session.index ? 2 : 1,
-              color: this.tick >= 0 && index === this.session.index ? MisakaColors.PRIMARY : MisakaColors.BORDER
+              color: this.tick >= 0 && index === this.session.index ? this.themeColors().PRIMARY : this.themeColors().BORDER
             })
             .onClick((): void => {
               this.session.goToQuestion(index);
@@ -1107,10 +1256,11 @@ struct PracticePage {
         Row() {
           PillButton({
             label: `提交本组（已答 ${this.session.draftAnsweredCount()}/${this.session.batchIndexes().length}）`,
-            primary: true, isEnabled: true,
+            primary: true, emphasize: true, isEnabled: true,
             onTap: (): void => {
               this.session.submitBatch();
               this.syncTextMirrors();
+              this.resetAiIfQuestionChanged(true);
               this.bump();
             }, grow: true })
         }
@@ -1126,7 +1276,7 @@ struct PracticePage {
             }, grow: true })
           PillButton({
             label: this.isSubmittedNow() ? '已提交' : '提交答案',
-            primary: !this.isSubmittedNow(), isEnabled: !this.isSubmittedNow(),
+            primary: !this.isSubmittedNow(), emphasize: true, isEnabled: !this.isSubmittedNow(),
             onTap: (): void => {
               this.submitCurrent();
             }, grow: true })
@@ -1136,7 +1286,7 @@ struct PracticePage {
       Row({ space: 10 }) {
         PillButton({
           label: '上一题', primary: false,
-          isEnabled: this.session.index > (this.session.mode === PRACTICE_MODE_BATCH ? this.session.batchStartIndex() : 0),
+          isEnabled: this.canGoPrev(),
           onTap: (): void => {
             this.goPrev();
           }, grow: true })
@@ -1158,6 +1308,7 @@ struct PracticePage {
             if (this.session.canStartNextBatchGroup()) {
               this.session.startNextBatchGroup();
               this.syncTextMirrors();
+              this.resetAiIfQuestionChanged(true);
               this.bump();
             } else {
               this.completePractice(false);
@@ -1195,10 +1346,10 @@ struct PracticePage {
         .fontSize(16)
         .fontWeight(FontWeight.Medium)
       Row({ space: 12 }) {
-        Text('■ 正确').fontSize(12).fontColor(MisakaColors.GREEN)
-        Text('■ 错误').fontSize(12).fontColor(MisakaColors.RED)
-        Text('■ 已答未交').fontSize(12).fontColor(MisakaColors.PRIMARY)
-        Text('■ 主观题').fontSize(12).fontColor(MisakaColors.AMBER)
+        Text('■ 正确').fontSize(12).fontColor(this.themeColors().GREEN)
+        Text('■ 错误').fontSize(12).fontColor(this.themeColors().RED)
+        Text('■ 已答未交').fontSize(12).fontColor(this.themeColors().PRIMARY)
+        Text('■ 主观题').fontSize(12).fontColor(this.themeColors().AMBER)
       }
       Scroll() {
         this.sheetGrid()
@@ -1228,7 +1379,7 @@ struct PracticePage {
           .fontWeight(FontWeight.Medium)
         Text('题干')
           .fontSize(13)
-          .fontColor(MisakaColors.TEXT_SUB)
+          .fontColor(this.themeColors().TEXT_SUB)
         TextArea({ text: this.editStem, placeholder: '题干' })
           .height(96)
           .onChange((value: string): void => {
@@ -1236,7 +1387,7 @@ struct PracticePage {
           })
         Text('答案（选择题填字母，多选用空格或逗号分隔）')
           .fontSize(13)
-          .fontColor(MisakaColors.TEXT_SUB)
+          .fontColor(this.themeColors().TEXT_SUB)
         TextInput({ text: this.editAnswer, placeholder: '答案' })
           .onChange((value: string): void => {
             this.editAnswer = value;
@@ -1246,7 +1397,7 @@ struct PracticePage {
             Column({ space: 4 }) {
               Text(`${option.key}. ${option.text}`)
                 .fontSize(13)
-                .fontColor(MisakaColors.TEXT_SUB)
+                .fontColor(this.themeColors().TEXT_SUB)
                 .width('100%')
               TextArea({ text: option.analysis, placeholder: `${option.key} 项解析` })
                 .height(64)
@@ -1259,7 +1410,7 @@ struct PracticePage {
         }
         Text('总解析')
           .fontSize(13)
-          .fontColor(MisakaColors.TEXT_SUB)
+          .fontColor(this.themeColors().TEXT_SUB)
         TextArea({ text: this.editAnalysis, placeholder: '总解析' })
           .height(80)
           .onChange((value: string): void => {

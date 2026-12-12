@@ -5,6 +5,7 @@
  */
 import { normalizeQuestionIndex } from './ParserUtils';
 import { QuestionType } from '../../domain/Models';
+import { judgeAnswerPolarity } from '../model/JudgeAnswer';
 import { parseTypeLabel, extractLeadingTypeLabel } from './QuestionTypeLabelParser';
 import { normalizeChapter, hasChapter } from './ChapterScopeParser';
 import { parseSectionTitle } from './SectionTitleParser';
@@ -39,8 +40,6 @@ function stripBrackets(raw: string): string {
 
 const ANSWER_LABEL = '答案|正确答案|参考答案|标准答案|参考要点|参考思路|答题要点|答题思路|作答思路|评分要点|参考作答|答';
 const ANSWER_SEPARATOR = '(?:\\s*(?:[:：,，、.．;；]|为)\\s*|\\s+|(?=\\s*[\\(（]))';
-const JUDGE_TRUE_REGEX = /^(正确|对|是|√|true|t)$/i;
-const JUDGE_FALSE_REGEX = /^(错误|错|否|×|x|false|f)$/i;
 const LEADING_CHOICE_REGEX = /^\s*([A-Ga-g]{1,7})(?=\s*(?:[.、．:：)）;；\]\}]|[\u4e00-\u9fa5]|$))/;
 
 // ---------- AnswerTokenParser ----------
@@ -61,7 +60,7 @@ export function isJudgeAnswerText(raw: string): boolean {
   if (value.length === 0) {
     return false;
   }
-  if (JUDGE_TRUE_REGEX.test(value) || JUDGE_FALSE_REGEX.test(value)) {
+  if (judgeAnswerPolarity(value) !== null) {
     return true;
   }
   return /^[ABab]\s*[.、．:：)）]?\s*(?:正确|错误|对|错|是|否|√|×|True|False)$/i.test(value);
@@ -87,11 +86,9 @@ export function parseObjectiveAnswers(raw: string): string[] {
   if (value.length === 0) {
     return [];
   }
-  if (JUDGE_TRUE_REGEX.test(value)) {
-    return ['A'];
-  }
-  if (JUDGE_FALSE_REGEX.test(value)) {
-    return ['B'];
+  const meaning = judgeAnswerPolarity(value);
+  if (meaning !== null) {
+    return [meaning ? 'A' : 'B'];
   }
 
   const match = LEADING_CHOICE_REGEX.exec(value);

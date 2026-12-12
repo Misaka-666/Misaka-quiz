@@ -5,8 +5,12 @@ import { readFileSync } from 'node:fs';
 import { stripTypeScriptTypes } from 'node:module';
 
 const base = '../../apps/harmony/entry/src/main/ets';
-const { Question, QuestionType, Option, QuizBank, FavoriteQuestionEntry, WrongStatus } = await import(new URL(`${base}/domain/Models.ts`, import.meta.url));
+const { Question, QuestionType, Option, QuizBank, FavoriteQuestionEntry, WrongStatus, WrongQuestionEntry,
+  StudyQuestionResult, StudyRecord, parseWrongEntry, wrongEntryToJson
+} = await import(new URL(`${base}/domain/Models.ts`, import.meta.url));
 const { evaluateQuestion, normalizeBlankAnswer, isAutoScoredQuestionType, parseQuickEditAnswer } = await import(new URL(`${base}/state/AnswerJudge.ts`, import.meta.url));
+const { formatJudgeAnswer } = await import(new URL(`${base}/importer/model/JudgeAnswer.ts`, import.meta.url));
+const { repairJudgeRecord, repairJudgeSnapshot, repairJudgeWrongEntry } = await import(new URL(`${base}/state/JudgeResultRepair.ts`, import.meta.url));
 const { JavaRandom, javaStringHashCode, practiceDisplayKey, practiceDisplayOptions, practiceAnswersForDisplay } = await import(new URL(`${base}/state/OptionShuffle.ts`, import.meta.url));
 const {
   PracticeSessionCore, PracticeHost, PracticeQuestionSource, bankPoolSources,
@@ -15,6 +19,10 @@ const {
 const { ExamSessionCore, defaultExamTypeScores } = await import(new URL(`${base}/state/ExamSessionCore.ts`, import.meta.url));
 const { applyWrongAnswer, applyWrongRight } = await import(new URL(`${base}/state/WrongBookOps.ts`, import.meta.url));
 const { appendAiReasoningPreview } = await import(new URL(`${base}/ai/AiSse.ts`, import.meta.url));
+const { cloneQuestion } = await import(new URL(`${base}/importer/model/MultiBlankSupport.ts`, import.meta.url));
+const {
+  SingleQuestionAiCacheStorage, SingleQuestionAiCacheStore, isCompleteSingleQuestionAnalysis
+} = await import(new URL(`${base}/ai/AiSingleQuestionCacheCodec.ts`, import.meta.url));
 
 // ---------- JavaRandom 与 java.util.Random 逐位一致 ----------
 assert.equal(new JavaRandom(0).nextInt(), -1155484576, 'Random(0).nextInt() 公认值');
@@ -71,6 +79,32 @@ assert.ok(!evaluateQuestion(mb, ['甲', '乙']).correct, '多空缺一空判错'
 
 // ---------- 快速编辑答案解析（对齐 Android parseQuickEditAnswer） ----------
 const abOptions = [new Option('A', '正确'), new Option('B', '错误')];
+const reverseJudgeOptions = [new Option('A', '错误'), new Option('B', '正确')];
+function judgeQuestion(id, answer, options = abOptions) {
+  const question = new Question(id, QuestionType.JUDGE, '判断题回归');
+  question.options = options;
+  question.answer = answer;
+  return question;
+}
+for (const answer of ['正确', '对', '是', '√', 'true', 'Ｔ', 'A']) {
+  const question = judgeQuestion('right', [answer]);
+  assert.ok(evaluateQuestion(question, ['A']).correct, `${answer} 应判 A 正确`);
+  assert.ok(!evaluateQuestion(question, ['B']).correct, `${answer} 应判 B 错误`);
+}
+for (const answer of ['错误', '错', '否', '×', 'X', 'False', 'ｆ', 'B']) {
+  const question = judgeQuestion('false', [answer]);
+  assert.ok(evaluateQuestion(question, ['B']).correct, `${answer} 应判 B 正确`);
+  assert.ok(!evaluateQuestion(question, ['A']).correct, `${answer} 应判 A 错误`);
+}
+assert.ok(evaluateQuestion(judgeQuestion('reverse', ['正确'], reverseJudgeOptions), ['B']).correct);
+assert.ok(evaluateQuestion(judgeQuestion('literal-key', ['A'], reverseJudgeOptions), ['A']).correct);
+assert.ok(evaluateQuestion(judgeQuestion('default', ['正确'], []), ['A']).correct);
+assert.ok(!evaluateQuestion(judgeQuestion('ambiguous', ['对'], [new Option('A', '正确'), new Option('B', '√')]), ['A']).correct);
+assert.ok(!evaluateQuestion(judgeQuestion('unknown', ['待定']), ['A']).correct);
+assert.ok(!evaluateQuestion(judgeQuestion('conflict', ['正确', '错误']), ['A']).correct);
+assert.ok(!evaluateQuestion(judgeQuestion('unanswered', ['正确']), []).correct);
+assert.equal(formatJudgeAnswer(['错'], reverseJudgeOptions), 'A 错误');
+assert.deepEqual(parseQuickEditAnswer('对', QuestionType.JUDGE, reverseJudgeOptions), ['B']);
 const abcdOptions = ['A', 'B', 'C', 'D'].map((k) => new Option(k, `选项${k}`));
 assert.deepEqual(parseQuickEditAnswer('  ', QuestionType.JUDGE, abOptions), [], '空串');
 assert.deepEqual(parseQuickEditAnswer('对', QuestionType.JUDGE, abOptions), ['A'], '判断题「对」→A');
@@ -133,11 +167,101 @@ class FakeHost extends PracticeHost {
   persist = () => { this.persistCount += 1; };
 }
 
+// 旧判分写入的明细与错题。模拟冷启动重复读写。
+{
+  const question = judgeQuestion('legacy', ['正确']);
+  const newBank = new QuizBank('old-bank', '旧题库');
+  newBank.questions = [question];
+  const oldHost = new FakeHost(newBank);
+  const oldPractice = new PracticeSessionCore(oldHost);
+  oldPractice.start(bankPoolSources(newBank, oldHost.isSlashed), [QuestionType.JUDGE], false,
+    PRACTICE_MODE_INSTANT, 10, null, '旧题库');
+  oldPractice.toggleAnswer('A', false);
+  assert.ok(oldPractice.submitQuestion().correct);
+  const snapshot = JSON.parse(JSON.stringify(oldPractice.snapshot()));
+  snapshot.results.questionResults[0].correct = false;
+  assert.ok(repairJudgeSnapshot(snapshot));
+  assert.ok(!repairJudgeSnapshot(snapshot));
+  const resumed = new PracticeSessionCore(oldHost);
+  assert.ok(resumed.restoreSnapshot(snapshot));
+  assert.ok(resumed.lastResult.correct);
+  assert.equal(resumed.answeredCount(), 1);
+  assert.equal(resumed.autoScoredCorrectCount(), 1);
+  assert.deepEqual(resumed.selectedAnswer, ['A']);
+  const batch = new PracticeSessionCore(oldHost);
+  batch.start(bankPoolSources(newBank, oldHost.isSlashed), [QuestionType.JUDGE], false,
+    PRACTICE_MODE_BATCH, 1, null, '旧题库');
+  batch.toggleAnswer('A', false);
+  assert.ok(batch.submitBatch());
+  assert.equal(batch.resultCorrectAt(0), true);
+
+  const oldResult = new StudyQuestionResult(question, ['A'], false, '正确');
+  oldResult.maxScore = 2.5;
+  oldResult.earnedScore = 0;
+  const actualWrong = new StudyQuestionResult(question, ['B'], false, '正确');
+  const oldExam = new StudyRecord('old-exam', '旧题库', '考试', '原生考试', 2, 0, FIXED_NOW);
+  oldExam.questionResults = [oldResult, actualWrong];
+  oldExam.earnedScore = 0;
+  oldExam.totalScore = 5;
+  assert.ok(repairJudgeRecord(oldExam));
+  assert.equal(oldExam.correct, 1);
+  assert.equal(oldExam.earnedScore, 2.5);
+  assert.equal(oldResult.earnedScore, 2.5);
+  assert.equal(actualWrong.correct, false);
+  assert.ok(!repairJudgeRecord(oldExam));
+  oldExam.questionResults = [];
+  assert.ok(!repairJudgeRecord(oldExam), '仅有汇总时保留原成绩');
+
+  const mistaken = new WrongQuestionEntry(newBank.id, newBank.name, question, ['A'], '练习', FIXED_NOW);
+  assert.ok(repairJudgeWrongEntry(mistaken), '唯一一次错答为误判');
+  const mixed = new WrongQuestionEntry(newBank.id, newBank.name, question, ['A'], '练习', FIXED_NOW);
+  mixed.wrongCount = 3;
+  mixed.nextReviewAt = FIXED_NOW + 86400000;
+  assert.ok(!repairJudgeWrongEntry(mixed));
+  const reread = parseWrongEntry(wrongEntryToJson(mixed));
+  assert.ok(!repairJudgeWrongEntry(reread));
+  assert.equal(reread.wrongCount, 2);
+  assert.equal(reread.nextReviewAt, mixed.nextReviewAt);
+  const overwritten = new WrongQuestionEntry(newBank.id, newBank.name, question, ['A'], '练习', FIXED_NOW);
+  overwritten.rightCount = 1;
+  overwritten.lastCorrectAt = FIXED_NOW + 1000;
+  assert.ok(!repairJudgeWrongEntry(overwritten), '复习答对可能替换错题快照');
+  assert.equal(overwritten.wrongCount, 1);
+
+  const newExam = new ExamSessionCore(oldHost);
+  assert.ok(newExam.startByTypeCounts(newBank.questions, new Map([[QuestionType.JUDGE, 1]]), 5, defaultExamTypeScores()));
+  newExam.toggleAnswer('A', false);
+  assert.equal(newExam.submit(false).summary.correct, 1);
+  assert.equal(oldHost.wrongBookArr.length, 0);
+}
+
 const bank = new QuizBank('b1', '自检题库');
 bank.questions = [
   single('q1', ['A']), single('q2', ['B']), single('q3', ['A']),
   mq, multiBlank('mb2', [['x'], ['y']]), new Question('sh2', QuestionType.SHORT, '简答2')
 ];
+
+// 顶栏正确率只统计已自动判分的结果，续答从快照重算。
+{
+  const host = new FakeHost(bank);
+  const practice = new PracticeSessionCore(host);
+  assert.ok(practice.start(bankPoolSources(bank, host.isSlashed), [QuestionType.SINGLE, QuestionType.SHORT],
+    false, PRACTICE_MODE_INSTANT, 4, null, null));
+  assert.equal(practice.autoScoredAccuracyPercent(), 0);
+  for (const expected of [100, 50, 66]) {
+    practice.toggleAnswer('A', false);
+    assert.ok(practice.submitQuestion());
+    assert.equal(practice.autoScoredAccuracyPercent(), expected);
+    practice.nextQuestion();
+  }
+  practice.updateTextAnswer('简答作答');
+  assert.equal(practice.autoScoredAccuracyPercent(), 66, '未提交的作答不计入');
+  assert.equal(practice.submitQuestion()?.autoScored, false);
+  assert.equal(practice.autoScoredAccuracyPercent(), 66, '简答题不计入');
+  const resumed = new PracticeSessionCore(host);
+  assert.ok(resumed.restoreSnapshot(JSON.parse(JSON.stringify(practice.snapshot()))));
+  assert.equal(resumed.autoScoredAccuracyPercent(), 66);
+}
 
 const host = new FakeHost(bank);
 const session = new PracticeSessionCore(host);
@@ -239,6 +363,12 @@ assert.equal(batchSession.resultCorrectAt(2), true);
 assert.ok(batchSession.canStartNextBatchGroup());
 assert.ok(batchSession.startNextBatchGroup());
 assert.deepEqual(batchSession.batchIndexes(), [4, 5]);
+batchSession.previousQuestion();
+assert.equal(batchSession.index, 4, '上一题停在当前组的第一题');
+batchSession.nextQuestion();
+batchSession.nextQuestion();
+assert.equal(batchSession.index, 5, '下一题停在当前组的最后一题');
+batchSession.previousQuestion();
 batchSession.updateTextAnswer('');
 assert.equal(batchSession.isDraftAnswered(4), false);
 assert.ok(batchSession.submitBatch());
@@ -321,12 +451,15 @@ reviewSession.start(pool, [], false, 'instant_feedback', 10, null, '自检题库
 page.session = reviewSession;
 page.repo = { settings: { practiceAutoNextEnabled: true } };
 page.autoNextTimer = -1;
+let restoreCalls = 0;
+page.restoreCachedAiForCurrent = () => { restoreCalls += 1; };
 page.bump = () => {};
 page.isSubmittedNow = () => reviewSession.lastResult !== null;
 page.goNext = () => reviewSession.nextQuestion();
 const runTimers = () => { const pending = [...timers.values()]; timers.clear(); pending.forEach((fn) => fn()); };
 reviewSession.toggleAnswer('A', false);
 page.submitCurrent();
+assert.equal(restoreCalls, 1, '提交答案后检查单题 AI 缓存');
 assert.equal(timers.size, 1, '首次答对仍安排自动跳题');
 runTimers();
 assert.equal(reviewSession.index, 1);
@@ -529,48 +662,127 @@ console.log('session-core self-check: ALL PASS');
 }
 console.log('practice autosave + AI view regression: ALL PASS');
 
-// 执行真实页面分析方法：等待、成功、失败与过期结果均不重建整页。
+// 执行真实页面分析方法：缓存恢复、切题落库、失败保留旧结果与过期 UI 隔离。
 {
   const page = readFileSync(new URL(`${base}/pages/PracticePage.ets`, import.meta.url), 'utf8');
   const method = page.slice(page.indexOf('  private runSingleQuestionAiAnalysis'), page.indexOf('  private runFreeAsk'));
+  const restoreBlock = page.slice(page.indexOf('  private cacheFilesDir'), page.indexOf('  private isSubmittedNow()'));
+  const cacheFiles = new Map();
+  const cacheStore = new SingleQuestionAiCacheStore(new SingleQuestionAiCacheStorage(
+    (scope) => cacheFiles.has(scope) ? JSON.parse(cacheFiles.get(scope)) : null,
+    (scope, text) => { cacheFiles.set(scope, text); return true; }
+  ));
+  const CacheBridge = {
+    beginRequest: (b, q, d, a) => cacheStore.beginRequest(b, q, d, a),
+    load: (s, b, q, d, a) => cacheStore.load(s, b, q, d, a),
+    save: (s, b, q, d, a, r, t) => cacheStore.save(s, b, q, d, a, r, t)
+  };
   let resolveRequest, rejectRequest, emitReasoning;
   const Client = { analyzeSingleQuestion: (_url, _key, _model, _question, _answer, onReasoning) => new Promise((resolve, reject) => {
     resolveRequest = resolve; rejectRequest = reject;
     emitReasoning = onReasoning;
   }) };
-  const Harness = new Function('MisakaAiClient', 'aiDisplayQuestionWithAnswer', 'appendAiReasoningPreview',
-    stripTypeScriptTypes(`class Harness { ${method} }`) + '; return Harness;')(Client,
-      (q, options, answer) => ({ question: q, userAnswer: answer }), appendAiReasoningPreview);
+  const Harness = new Function(
+    'MisakaAiClient', 'aiDisplayQuestionWithAnswer', 'appendAiReasoningPreview',
+    'AiSingleQuestionCache', 'cloneQuestion', 'isCompleteSingleQuestionAnalysis',
+    stripTypeScriptTypes(`class Harness { ${method}\n${restoreBlock} }`) + '; return Harness;'
+  )(
+    Client,
+    (q, options, answer) => ({ question: q, userAnswer: answer }),
+    appendAiReasoningPreview,
+    CacheBridge,
+    cloneQuestion,
+    isCompleteSingleQuestionAnalysis
+  );
+  const q1 = single('q1', ['A']);
+  const q2 = single('q2', ['B']);
   const view = new Harness();
-  view.repo = { isAiConfigured: () => true, settings: {} };
-  view.session = { currentQuestion: () => bank.questions[0], lastResult: null, selectedAnswer: ['A'] };
+  let currentKey = 'b1#q1';
+  let currentQ = q1;
+  let submitted = true;
+  view.repo = { isAiConfigured: () => true, settings: { aiSingleQuestionAnalysisEnabled: true }, filesDir: () => '/cache' };
+  view.session = {
+    index: 0,
+    currentQuestion: () => currentQ,
+    lastResult: null,
+    selectedAnswer: ['A'],
+    bankIdAt: () => 'b1'
+  };
   view.currentDisplayOptions = () => [];
-  view.sessionKey = () => 'q1';
+  view.sessionKey = () => currentKey;
+  view.canShowAiPanels = () => view.repo.settings.aiSingleQuestionAnalysisEnabled && submitted;
+  view.aiQuestionAnalysis = null;
+  view.aiQuestionError = '';
+  view.aiQuestionLoading = false;
+  view.aiQuestionReasoning = '';
   view.aiRequestGeneration = 1;
   view.bump = () => { throw new Error('AI must not rebuild page'); };
+
+  // 1) 首次分析成功并写入缓存
   view.runSingleQuestionAiAnalysis();
   assert.equal(view.aiQuestionLoading, true);
   emitReasoning('先核对题干\n正在比对选项');
   assert.equal(view.aiQuestionReasoning, '正在比对选项');
-  resolveRequest({ analysis: '已完成' });
+  resolveRequest({ questionId: 'q1', suggestedAnswer: 'A', matchesLocalAnswer: true, analysis: '已完成', confidence: 'HIGH', needsReview: false, warning: '', optionAnalyses: [] });
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(view.aiQuestionAnalysis.analysis, '已完成');
   assert.equal(view.aiQuestionLoading, false);
   assert.equal(view.aiQuestionReasoning, '');
+
+  // 2) 重新分析失败：保留旧结果且展示错误
   view.runSingleQuestionAiAnalysis();
   emitReasoning('正在思考');
   rejectRequest(new Error('network test'));
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(view.aiQuestionError, 'network test');
   assert.equal(view.aiQuestionReasoning, '');
+  assert.equal(view.aiQuestionAnalysis.analysis, '已完成', '重新分析失败时保留上次成功结果');
+
+  // 3) 重新分析返回无效内容：保留旧结果与旧缓存
   view.runSingleQuestionAiAnalysis();
+  resolveRequest({ questionId: 'q1', suggestedAnswer: '无法判断', matchesLocalAnswer: null, analysis: 'AI 未返回有效解析。', confidence: 'LOW', needsReview: true, warning: '', optionAnalyses: [] });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(view.aiQuestionError, 'AI 未返回有效解析。');
+  assert.equal(view.aiQuestionAnalysis.analysis, '已完成');
+
+  // 4) 切题后收到结果：不污染当前题 UI，结果归属原题并在切回时恢复
+  view.runSingleQuestionAiAnalysis();
+  currentQ = q2;
+  currentKey = 'b1#q2';
+  view.session.selectedAnswer = ['B'];
   view.aiRequestGeneration++;
   view.aiQuestionAnalysis = null;
   emitReasoning('旧思考内容');
   assert.equal(view.aiQuestionReasoning, '');
-  resolveRequest({ analysis: '旧请求' });
+  resolveRequest({ questionId: 'q1', suggestedAnswer: 'A', matchesLocalAnswer: true, analysis: '更新版解析', confidence: 'HIGH', needsReview: false, warning: '', optionAnalyses: [] });
   await new Promise(resolve => setImmediate(resolve));
-  assert.equal(view.aiQuestionAnalysis, null);
+  assert.equal(view.aiQuestionAnalysis, null, '切到 Q2 后不会显示 Q1 的结果');
+
+  currentQ = q1;
+  currentKey = 'b1#q1';
+  view.session.selectedAnswer = ['A'];
+  view.restoreCachedAiForCurrent();
+  assert.equal(view.aiQuestionAnalysis.analysis, '更新版解析', '切回 Q1 从本地缓存读到新结果');
+
+  // 5) 未提交前（非背题）不提前显示缓存
+  submitted = false;
+  view.restoreCachedAiForCurrent();
+  assert.equal(view.aiQuestionAnalysis, null, '普通答题提交前不提前显示解析');
+  submitted = true;
+  view.restoreCachedAiForCurrent();
+  assert.equal(view.aiQuestionAnalysis.analysis, '更新版解析', '提交后立即显示匹配缓存');
+
+  // 6) 错题/收藏跨题库映射仍取真实来源 bankId
+  const bankA = new QuizBank('bank-a', 'A');
+  bankA.questions.push(q1);
+  const bankB = new QuizBank('bank-b', 'B');
+  bankB.questions.push(q2);
+  const hCross = new FakeHost(bankA);
+  hCross.banks = () => [bankA, bankB];
+  hCross.activeBankId = () => 'bank-a';
+  const crossSession = new PracticeSessionCore(hCross);
+  crossSession.start([new PracticeQuestionSource('bank-b', 'B', '默认', q2)], [QuestionType.SINGLE], false, PRACTICE_MODE_INSTANT, 10, null, '错题本');
+  assert.equal(crossSession.bankIdAt(0), 'bank-b');
 }
 console.log('AI asynchronous view state: ALL PASS');
 

@@ -6,6 +6,7 @@
  */
 import { Question, QuestionType, Option } from '../domain/Models';
 import { compatibilityAnswer } from '../importer/model/MultiBlankSupport';
+import { judgeOptions, resolveJudgeOption } from '../importer/model/JudgeAnswer';
 import {
   AiReviewSuggestion, AiAnalysisSuggestion, AiSingleQuestionAnalysis, AiOptionAnalysis, AiRefactorResult,
   AiBankAnalysis, AiBankCluster, AiConfusingPair, AiProgression, AiEntityKnowledge, AiEntityAppearance
@@ -740,6 +741,9 @@ export function parseRefactorResult(content: string): AiRefactorResult {
         answers = compatibilityAnswer(blankAnswers);
       } else if (type === QuestionType.BLANK || type === QuestionType.SHORT) {
         answers = rawAnswers;
+      } else if (type === QuestionType.JUDGE) {
+        const option = resolveJudgeOption(rawAnswers, options);
+        answers = option === null ? [] : [option.key];
       } else {
         answers = rawAnswers.map((value: string): string => value.toUpperCase());
       }
@@ -750,7 +754,7 @@ export function parseRefactorResult(content: string): AiRefactorResult {
         number = String(index + 1);
       }
       question.number = number;
-      question.options = options;
+      question.options = type === QuestionType.JUDGE ? judgeOptions(options) : options;
       question.answer = answers;
       question.blankAnswers = type === QuestionType.BLANK ? blankAnswers : [];
       question.analysis = optStr(item, 'analysis').trim();

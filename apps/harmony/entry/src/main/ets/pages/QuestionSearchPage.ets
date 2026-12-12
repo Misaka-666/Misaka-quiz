@@ -23,6 +23,12 @@ class BankGroupEntry {
 @Entry
 @Component
 struct QuestionSearchPage {
+
+  @StorageProp('quizThemeMode') themeMode: string = 'light';
+
+  private themeColors(): MisakaColors {
+    return MisakaColors.forMode(this.themeMode);
+  }
   private repo: QuizRepository = QuizRepository.getInstance();
   @State tick: number = 0;
   @State query: string = '';
@@ -124,7 +130,7 @@ struct QuestionSearchPage {
               .width('100%')
             Text('可切换当前题库、全部题库或指定题库')
               .fontSize(12)
-              .fontColor(MisakaColors.TEXT_SUB)
+              .fontColor(this.themeColors().TEXT_SUB)
               .maxLines(1)
               .width('100%')
           }
@@ -132,12 +138,12 @@ struct QuestionSearchPage {
           .layoutWeight(1)
           Text('▾')
             .fontSize(14)
-            .fontColor(MisakaColors.PRIMARY)
+            .fontColor(this.themeColors().PRIMARY)
         }
         .padding(12)
-        .backgroundColor(MisakaColors.CARD)
+        .backgroundColor(this.themeColors().CARD)
         .borderRadius(12)
-        .border({ width: 1, color: MisakaColors.BORDER })
+        .border({ width: 1, color: this.themeColors().BORDER })
         .width('100%')
         .onClick((): void => {
           this.showScopeSheet = true;
@@ -145,7 +151,7 @@ struct QuestionSearchPage {
 
         TextInput({ text: this.query, placeholder: '搜题干、选项、答案或解析' })
           .fontSize(14)
-          .backgroundColor(MisakaColors.CARD)
+          .backgroundColor(this.themeColors().CARD)
           .borderRadius(12)
           .onChange((value: string): void => {
             this.query = value;
@@ -173,8 +179,9 @@ struct QuestionSearchPage {
     }
     .width('100%')
     .height('100%')
-    .backgroundColor(MisakaColors.BG)
+    .backgroundColor(this.themeColors().BG)
     .bindSheet($$this.showScopeSheet, this.scopeSheet(), {
+      backgroundColor: this.themeColors().PAPER_SURFACE,
       height: SheetSize.FIT_CONTENT,
       dragBar: true
     })
@@ -190,10 +197,10 @@ struct QuestionSearchPage {
             .fontWeight(FontWeight.Medium)
           Text('可以输入题干片段、选项内容、答案或解析里的关键词。')
             .fontSize(13)
-            .fontColor(MisakaColors.TEXT_SUB)
+            .fontColor(this.themeColors().TEXT_SUB)
         }
         .padding(20)
-        .backgroundColor(MisakaColors.CARD)
+        .backgroundColor(this.themeColors().CARD)
         .borderRadius(14)
         .width('100%')
       } else if (this.results().length === 0) {
@@ -203,10 +210,10 @@ struct QuestionSearchPage {
             .fontWeight(FontWeight.Medium)
           Text('可以换一个关键词，或切换到全部题库搜索。')
             .fontSize(13)
-            .fontColor(MisakaColors.TEXT_SUB)
+            .fontColor(this.themeColors().TEXT_SUB)
         }
         .padding(20)
-        .backgroundColor(MisakaColors.CARD)
+        .backgroundColor(this.themeColors().CARD)
         .borderRadius(14)
         .width('100%')
       } else {
@@ -230,7 +237,7 @@ struct QuestionSearchPage {
         Column({ space: 2 }) {
           Text(`${result.groupName} / ${result.bankName}`)
             .fontSize(12)
-            .fontColor(MisakaColors.TEXT_SUB)
+            .fontColor(this.themeColors().TEXT_SUB)
             .maxLines(1)
             .width('100%')
           Text(`第 ${result.questionIndex} 题 · ${typeLabel(result.question.type)}`)
@@ -252,20 +259,20 @@ struct QuestionSearchPage {
 
       Text(`命中：${result.matchedFields.join('、')}`)
         .fontSize(12)
-        .fontColor(MisakaColors.PRIMARY)
+        .fontColor(this.themeColors().PRIMARY)
         .width('100%')
 
       if (this.answerText(result.question).length > 0) {
         Text(`答案：${this.answerText(result.question)}`)
           .fontSize(13)
-          .fontColor(MisakaColors.TEXT_SUB)
+          .fontColor(this.themeColors().TEXT_SUB)
           .maxLines(this.isExpanded(result) ? 10 : 1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
           .width('100%')
       }
 
       if (this.isExpanded(result)) {
-        Divider().color(MisakaColors.BORDER)
+        Divider().color(this.themeColors().BORDER)
         ForEach(result.question.options, (option: Option) => {
           Column({ space: 3 }) {
             Text(`${option.key}. ${option.text}`)
@@ -278,13 +285,13 @@ struct QuestionSearchPage {
         if (result.question.analysis.trim().length > 0) {
           Text(`总解析：${result.question.analysis}`)
             .fontSize(13)
-            .fontColor(MisakaColors.TEXT_SUB)
+            .fontColor(this.themeColors().TEXT_SUB)
             .width('100%')
         }
         if (result.question.category.trim().length > 0) {
           Text(`分类：${result.question.category}`)
             .fontSize(12)
-            .fontColor(MisakaColors.TEXT_SUB)
+            .fontColor(this.themeColors().TEXT_SUB)
             .width('100%')
         }
         Row() {
@@ -296,7 +303,7 @@ struct QuestionSearchPage {
       }
     }
     .padding(12)
-    .backgroundColor(MisakaColors.CARD)
+    .backgroundColor(this.themeColors().CARD)
     .borderRadius(14)
     .width('100%')
     .onClick((): void => {
@@ -357,7 +364,7 @@ struct QuestionSearchPage {
         Column({ space: 4 }) {
           Text(group.name)
             .fontSize(13)
-            .fontColor(MisakaColors.TEXT_SUB)
+            .fontColor(this.themeColors().TEXT_SUB)
             .padding({ top: 6, left: 4 })
             .width('100%')
           ForEach(group.banks, (bank: QuizBank) => {
@@ -381,11 +388,11 @@ struct QuestionSearchPage {
         Text(title)
           .fontSize(15)
           .fontWeight(selected ? FontWeight.Medium : FontWeight.Normal)
-          .fontColor(MisakaColors.TEXT)
+          .fontColor(this.themeColors().TEXT)
           .maxLines(1)
         Text(sub)
           .fontSize(12)
-          .fontColor(MisakaColors.TEXT_SUB)
+          .fontColor(this.themeColors().TEXT_SUB)
           .maxLines(1)
       }
       .alignItems(HorizontalAlign.Start)
@@ -393,12 +400,12 @@ struct QuestionSearchPage {
       if (selected) {
         Text('✓')
           .fontSize(14)
-          .fontColor(MisakaColors.PRIMARY)
+          .fontColor(this.themeColors().PRIMARY)
       }
     }
     .padding(12)
     .borderRadius(12)
-    .backgroundColor(selected ? MisakaColors.PRIMARY_SOFT : Color.Transparent)
+    .backgroundColor(selected ? this.themeColors().PRIMARY_SOFT : Color.Transparent)
     .width('100%')
     .onClick((): void => {
       onTap();

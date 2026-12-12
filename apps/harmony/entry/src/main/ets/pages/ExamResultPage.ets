@@ -6,12 +6,19 @@ import { router } from '@kit.ArkUI';
 import { QuizRepository } from '../state/QuizRepository';
 import { Question, QuestionType, StudyQuestionResult } from '../domain/Models';
 import { hasStructuredAnswers } from '../importer/model/MultiBlankSupport';
+import { formatJudgeAnswer } from '../importer/model/JudgeAnswer';
 import { PracticeDisplayOption, practiceAnswersForDisplay } from '../state/OptionShuffle';
 import { MisakaColors, TypeBadge, PillButton, formatClockSeconds, OptionAnalysisText } from './common/QuizWidgets';
 
 @Entry
 @Component
 struct ExamResultPage {
+
+  @StorageProp('quizThemeMode') themeMode: string = 'light';
+
+  private themeColors(): MisakaColors {
+    return MisakaColors.forMode(this.themeMode);
+  }
   private repo: QuizRepository = QuizRepository.getInstance();
   @State tick: number = 0;
 
@@ -54,19 +61,19 @@ struct ExamResultPage {
               Text(`${this.scoreText(this.repo.exam.earnedScore())} / ${this.scoreText(this.repo.exam.totalScore())}`)
                 .fontSize(40)
                 .fontWeight(FontWeight.Bold)
-                .fontColor(MisakaColors.PRIMARY)
+                .fontColor(this.themeColors().PRIMARY)
               Text(`答对 ${this.repo.exam.correctCount()} / ${this.repo.exam.questions.length} 题 · ` +
                 `正确率 ${Math.round(this.repo.exam.correctCount() * 100 / Math.max(1, this.repo.exam.questions.length))}%`)
                 .fontSize(14)
-                .fontColor(MisakaColors.TEXT_SUB)
+                .fontColor(this.themeColors().TEXT_SUB)
               Text(`用时 ${formatClockSeconds(this.repo.exam.durationSeconds - this.repo.exam.remainingSeconds)}` +
                 (this.repo.exam.autoSubmitted ? ' · 已到时自动交卷' : ''))
                 .fontSize(13)
-                .fontColor(MisakaColors.TEXT_SUB)
+                .fontColor(this.themeColors().TEXT_SUB)
             }
             .width('100%')
             .padding(20)
-            .backgroundColor(MisakaColors.CARD)
+            .backgroundColor(this.themeColors().CARD)
             .borderRadius(16)
 
             ForEach(this.repo.exam.questions, (question: Question, index: number) => {
@@ -90,7 +97,7 @@ struct ExamResultPage {
     }
     .width('100%')
     .height('100%')
-    .backgroundColor(MisakaColors.BG)
+    .backgroundColor(this.themeColors().BG)
   }
 
   @Builder
@@ -105,29 +112,29 @@ struct ExamResultPage {
           if ((this.resultAt(index) as StudyQuestionResult).correct) {
             Text('✓ 正确')
               .fontSize(13)
-              .fontColor(MisakaColors.GREEN)
+              .fontColor(this.themeColors().GREEN)
           } else {
             Text('✗ 错误')
               .fontSize(13)
-              .fontColor(MisakaColors.RED)
+              .fontColor(this.themeColors().RED)
           }
           Text(`${this.scoreText((this.resultAt(index) as StudyQuestionResult).earnedScore !== null ? (this.resultAt(index) as StudyQuestionResult).earnedScore as number : 0)}/${this.scoreText((this.resultAt(index) as StudyQuestionResult).maxScore !== null ? (this.resultAt(index) as StudyQuestionResult).maxScore as number : 0)} 分`)
             .fontSize(13)
-            .fontColor(MisakaColors.TEXT_SUB)
+            .fontColor(this.themeColors().TEXT_SUB)
         } else {
           Text('主观题 · 不自动判分')
             .fontSize(13)
-            .fontColor(MisakaColors.AMBER)
+            .fontColor(this.themeColors().AMBER)
         }
         Blank()
         Text(`本题 ${this.scoreText(this.repo.exam.scoreForQuestion(question))} 分`)
           .fontSize(12)
-          .fontColor(MisakaColors.TEXT_SUB)
+          .fontColor(this.themeColors().TEXT_SUB)
       }
       .width('100%')
       Text(question.question)
         .fontSize(14)
-        .fontColor(MisakaColors.TEXT)
+        .fontColor(this.themeColors().TEXT)
         .maxLines(2)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
         .width('100%')
@@ -135,7 +142,7 @@ struct ExamResultPage {
         Column({ space: 3 }) {
           Text(`${option.displayKey}. ${option.text}`)
             .fontSize(13)
-            .fontColor(MisakaColors.TEXT)
+            .fontColor(this.themeColors().TEXT)
             .width('100%')
           OptionAnalysisText({ reason: option.analysis })
         }
@@ -144,22 +151,22 @@ struct ExamResultPage {
       if (this.resultAt(index) !== null) {
         Text(`你的答案：${this.userAnswer(question, index, options)}`)
           .fontSize(13)
-          .fontColor(MisakaColors.TEXT_SUB)
+          .fontColor(this.themeColors().TEXT_SUB)
           .width('100%')
       }
       Text(`正确答案：${this.referenceAnswer(question, options)}`)
         .fontSize(13)
-        .fontColor(MisakaColors.GREEN)
+        .fontColor(this.themeColors().GREEN)
         .width('100%')
       if (question.analysis.trim().length > 0) {
         Text(`总解析：${question.analysis}`)
           .fontSize(13)
-          .fontColor(MisakaColors.TEXT_SUB)
+          .fontColor(this.themeColors().TEXT_SUB)
           .width('100%')
       }
     }
     .padding(12)
-    .backgroundColor(MisakaColors.CARD)
+    .backgroundColor(this.themeColors().CARD)
     .borderRadius(12)
     .alignItems(HorizontalAlign.Start)
     .width('100%')
@@ -172,10 +179,16 @@ struct ExamResultPage {
 
   private userAnswer(question: Question, index: number, options: PracticeDisplayOption[]): string {
     const answer = this.resultAt(index)?.userAnswer ?? [];
+    if (question.type === QuestionType.JUDGE) {
+      return formatJudgeAnswer(answer, question.options) || answer.join('、') || '未作答';
+    }
     return answer.length > 0 ? this.displayedAnswers(question, answer, options).join('、') : '未作答';
   }
 
   private referenceAnswer(question: Question, options: PracticeDisplayOption[]): string {
+    if (question.type === QuestionType.JUDGE) {
+      return formatJudgeAnswer(question.answer, question.options) || '未识别答案';
+    }
     if (hasStructuredAnswers(question)) {
       const expected = question.blankAnswers.map((blanks: string[]): string => blanks[0]).join(' / ');
       return expected.length > 0 ? expected : '—';

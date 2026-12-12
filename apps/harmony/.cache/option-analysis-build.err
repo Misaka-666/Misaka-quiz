@@ -1,0 +1,451 @@
+Ensure the project source is trustworthy before proceeding.
+> hvigor [33mWARN: [33mWARN: [33m[33mArkTS:WARN File: D:/code/ZCode/Deveco/Misaka-quiz/apps/harmony/entry/src/main/ets/state/ContinuationFiles.ets:12:29
+ Function may throw exceptions. Special handling is required.
+[39m[39m
+[33mWARN: [33m[33mArkTS:WARN File: D:/code/ZCode/Deveco/Misaka-quiz/apps/harmony/entry/src/main/ets/state/ContinuationFiles.ets:13:13
+ Function may throw exceptions. Special handling is required.
+[39m[39m
+[33mWARN: [33m[33mArkTS:WARN File: D:/code/ZCode/Deveco/Misaka-quiz/apps/harmony/entry/src/main/ets/state/ContinuationFiles.ets:14:29
+ Function may throw exceptions. Special handling is required.
+[39m[39m
+[33mWARN: [33m[33mArkTS:WARN File: D:/code/ZCode/Deveco/Misaka-quiz/apps/harmony/entry/src/main/ets/state/ContinuationFiles.ets:17:22
+ Function may throw exceptions. Special handling is required.
+[39m[39m
+[33mWARN: [33m[33mArkTS:WARN File: D:/code/ZCode/Deveco/Misaka-quiz/apps/harmony/entry/src/main/ets/state/ContinuationFiles.ets:19:28
+ Function may throw exceptions. Special handling is required.
+[39m[39m
+[33mWARN: [33m[33mArkTS:WARN File: D:/code/ZCode/Deveco/Misaka-quiz/apps/harmony/entry/src/main/ets/state/ContinuationFiles.ets:23:30
+ The system capacity of this api 'createMd' is not supported on all devices
+[39m[39m
+[33mWARN: [33m[33mArkTS:WARN File: D:/code/ZCode/Deveco/Misaka-quiz/apps/harmony/entry/src/main/ets/state/ContinuationFiles.ets:23:30
+ Function may throw exceptions. Special handling is required.
+[39m[39m
+[33mWARN: [33m[33mArkTS:WARN File: D:/code/ZCode/Deveco/Misaka-quiz/apps/harmony/entry/src/main/ets/state/ContinuationFiles.ets:24:12
+ The system capacity of this api 'update' is not supported on all devices
+[39m[39m
+[33mWARN: [33m[33mArkTS:WARN File: D:/code/ZCode/Deveco/Misaka-quiz/apps/harmony/entry/src/main/ets/state/ContinuationFiles.ets:24:12
+ Function may throw exceptions. Special handling is required.
+[39m[39m
+[33mWARN: [33m[33mArkTS:WARN File: D:/code/ZCode/Deveco/Misaka-quiz/apps/harmony/entry/src/main/ets/state/ContinuationFiles.ets:25:27
+ The system capacity of this api 'digest' is not supported on all devices
+[39m[39m
+[33mWARN: [33m[33mArkTS:WARN File: D:/code/ZCode/Deveco/Misaka-quiz/apps/harmony/entry/src/main/ets/state/ContinuationFiles.ets:25:27
+ Function may throw exceptions. Special handling is required.
+[39m[39m
+[33mWARN: [33m[33mArkTS:WARN File: D:/code/ZCode/Deveco/Misaka-quiz/apps/harmony/entry/src/main/ets/state/ContinuationFiles.ets:31:20
+ Function may throw exceptions. Special handling is required.
+[39m[39m
+[33mWARN: [33m[33mArkTS:WARN File: D:/code/ZCode/Deveco/Misaka-quiz/apps/harmony/entry/src/main/ets/state/ContinuationFiles.ets:76:31
+ Function may throw exceptions. Special handling is required.
+[39m[39m
+[33mWARN: [33m[33mArkTS:WARN File: D:/code/ZCode/Deveco/Misaka-quiz/apps/harmony/entry/src/main/ets/state/ContinuationFiles.ets:87:30
+ Function may throw exceptions. Special handling is required.
+[39m[39m
+[33mWARN: [33m[33mArkTS:WARN File: D:/code/ZCode/Deveco/Misaka-quiz/apps/harmony/entry/src/main/ets/state/ContinuationFiles.ets:88:31
+ Function may throw exceptions. Special handling is required.
+[39m[39m
+[33mWARN: [33m[33mArkTS:WARN File: D:/code/ZCode/Deveco/Misaka-quiz/apps/harmony/entry/src/main/ets/state/ContinuationFiles.ets:103:51
+ 'decodeWithStream' has been deprecated.
+[39m[39m
+[33mWARN: [33m[33mArkTS:WARN File: D:/code/ZCode/Deveco/Misaka-quiz/apps/harmony/entry/src/main/ets/state/ContinuationFiles.ets:116:17
+ Function may throw exceptions. Special handling is required.
+[39m[39m
+[33mWARN: [33m[33mArkTS:WARN File: D:/code/ZCode/Deveco/Misaka-quiz/apps/harmony/entry/src/main/ets/state/ContinuationFiles.ets:116:49
+ Function may throw exceptions. Special handling is required.
+[39m[39m
+[33mWARN: [33m[33mArkTS:WARN File: D:/code/ZCode/Deveco/Misaka-quiz/apps/harmony/entry/src/main/ets/state/ContinuationFiles.ets:120:33
+ Function may throw exceptions. Special handling is required.
+[39m[39m
+[33mWARN: [33m[33mArkTS:WARN File: D:/code/ZCode/Deveco/Misaka-quiz/apps/harmony/entry/src/main/ets/state/ContinuationFiles.ets:122:30
+ Function may throw exceptions. Special handling is required.
+[39m[39m
+[33mWARN: [33m[33mArkTS:WARN File: D:/code/ZCode/Deveco/Misaka-quiz/apps/harmony/entry/src/main/ets/state/ContinuationFiles.ets:123:20
+ Function may throw exceptions. Special handling is required.
+[39m[39m
+[33mWARN: [33m[33mArkTS:WARN File: D:/code/ZCode/Deveco/Misaka-quiz/apps/harmony/entry/src/main/ets/state/FileStore.ets:11:17
+ Function may throw exceptions. Special handling is required.
+[39m[39m
+[33mWARN: [33m[33mArkTS:WARN File: D:/code/ZCode/Deveco/Misaka-quiz/apps/harmony/entry/src/main/ets/state/FileStore.ets:22:49
+ 'decodeWithStream' has been deprecated.
+[39m[39m
+[33mWARN: [33m[33mArkTS:WARN File: D:/code/ZCode/Deveco/Misaka-quiz/apps/harmony/entry/src/main/ets/state/SettingsStore.ets:16:45
+ Function may throw exceptions. Special handling is required.
+[39m[39m
+[33mWARN: [33m[33mArkTS:WARN File: D:/code/ZCode/Deveco/Misaka-quiz/apps/harmony/entry/src/main/ets/state/SettingsStore.ets:24:18
+ Function may throw exceptions. Special handling is required.
+[39m[39m
+[33mWARN: [33m[33mArkTS:WARN File: D:/code/ZCode/Deveco/Misaka-quiz/apps/harmony/entry/src/main/ets/state/SettingsStore.ets:32:18
+ Function may throw exceptions. Special handling is required.
+[39m[39m
+[33mWARN: [33m[33mArkTS:WARN File: D:/code/ZCode/Deveco/Misaka-quiz/apps/harmony/entry/src/main/ets/state/SettingsStore.ets:40:18
+ Function may throw exceptions. Special handling is required.
+[39m[39m
+[33mWARN: [33m[33mArkTS:WARN File: D:/code/ZCode/Deveco/Misaka-quiz/apps/harmony/entry/src/main/ets/state/SettingsStore.ets:48:17
+ Function may throw exceptions. Special handling is required.
+[39m[39m
+[33mWARN: [33m[33mArkTS:WARN File: D:/code/ZCode/Deveco/Misaka-quiz/apps/harmony/entry/src/main/ets/state/SettingsStore.ets:49:17
+ Function may throw exceptions. Special handling is required.
+[39m[39m
+[33mWARN: [33m[33mArkTS:WARN File: D:/code/ZCode/Deveco/Misaka-quiz/apps/harmony/entry/src/main/ets/state/AppSettings.ets:91:16
+ This API is unavailable to phone, tablet.
+[39m[39m
+[33mWARN: [33m[33mArkTS:WARN File: D:/code/ZCode/Deveco/Misaka-quiz/apps/harmony/entry/src/main/ets/state/BackupFiles.ets:35:36
+ Function may throw exceptions. Special handling is required.
+[39m[39m
+[33mWARN: [33m[33mArkTS:WARN File: D:/code/ZCode/Deveco/Misaka-quiz/apps/harmony/entry/src/main/ets/state/BackupFiles.ets:37:36
+ Function may throw exceptions. Special handling is required.
+[39m[39m
+[33mWARN: [33m[33mArkTS:WARN File: D:/code/ZCode/Deveco/Misaka-quiz/apps/harmony/entry/src/main/ets/state/BackupFiles.ets:39:12
+ Function may throw exceptions. Special handling is required.
+[39m[39m
+[33mWARN: [33m[33mArkTS:WARN File: D:/code/ZCode/Deveco/Misaka-quiz/apps/harmony/entry/src/main/ets/state/BackupFiles.ets:41:12
+ Function may throw exceptions. Special handling is required.
+[39m[39m
+[33mWARN: [33m[33mArkTS:WARN File: D:/code/ZCode/Deveco/Misaka-quiz/apps/harmony/entry/src/main/ets/state/BackupFiles.ets:48:36
+ Function may throw exceptions. Special handling is required.
+[39m[39m
+[33mWARN: [33m[33mArkTS:WARN File: D:/code/ZCode/Deveco/Misaka-quiz/apps/harmony/entry/src/main/ets/state/BackupFiles.ets:50:12
+ Function may throw exceptions. Special handling is required.
+[39m[39m
+[33mWARN: [33m[33mArkTS:WARN File: D:/code/ZCode/Deveco/Misaka-quiz/apps/harmony/entry/src/main/ets/state/BackupFiles.ets:52:12
+ Function may throw exceptions. Special handling is required.
+[39m[39m
+[33mWARN: [33m[33mArkTS:WARN File: D:/code/ZCode/Deveco/Misaka-quiz/apps/harmony/entry/src/main/ets/state/BackupFiles.ets:67:36
+ Function may throw exceptions. Special handling is required.
+[39m[39m
+[33mWARN: [33m[33mArkTS:WARN File: D:/code/ZCode/Deveco/Misaka-quiz/apps/harmony/entry/src/main/ets/state/BackupFiles.ets:69:12
+ Function may throw exceptions. Special handling is required.
+[39m[39m
+[33mWARN: [33m[33mArkTS:WARN File: D:/code/ZCode/Deveco/Misaka-quiz/apps/harmony/entry/src/main/ets/state/BackupFiles.ets:71:12
+ Function may throw exceptions. Special handling is required.
+[39m[39m
+[33mWARN: [33m[33mArkTS:WARN File: D:/code/ZCode/Deveco/Misaka-quiz/apps/harmony/entry/src/main/ets/state/BackupFiles.ets:156:34
+ Function may throw exceptions. Special handling is required.
+[39m[39m
+[33mWARN: [33m[33mArkTS:WARN File: D:/code/ZCode/Deveco/Misaka-quiz/apps/harmony/entry/src/main/ets/state/BackupFiles.ets:162:38
+ Function may throw exceptions. Special handling is required.
+[39m[39m
+[33mWARN: [33m[33mArkTS:WARN File: D:/code/ZCode/Deveco/Misaka-quiz/apps/harmony/entry/src/main/ets/state/BackupFiles.ets:163:14
+ Function may throw exceptions. Special handling is required.
+[39m[39m
+[33mWARN: [33m[33mArkTS:WARN File: D:/code/ZCode/Deveco/Misaka-quiz/apps/harmony/entry/src/main/ets/state/BackupFiles.ets:212:57
+ 'decodeWithStream' has been deprecated.
+[39m[39m
+[33mWARN: [33m[33mArkTS:WARN File: D:/code/ZCode/Deveco/Misaka-quiz/apps/harmony/entry/src/main/ets/state/QuizRepository.ets:73:36
+ Function may throw exceptions. Special handling is required.
+[39m[39m
+[33mWARN: [33m[33mArkTS:WARN File: D:/code/ZCode/Deveco/Misaka-quiz/apps/harmony/entry/src/main/ets/state/QuizRepository.ets:80:12
+ Function may throw exceptions. Special handling is required.
+[39m[39m
+[33mWARN: [33m[33mArkTS:WARN File: D:/code/ZCode/Deveco/Misaka-quiz/apps/harmony/entry/src/main/ets/state/QuizRepository.ets:82:12
+ Function may throw exceptions. Special handling is required.
+[39m[39m
+[33mWARN: [33m[33mArkTS:WARN File: D:/code/ZCode/Deveco/Misaka-quiz/apps/harmony/entry/src/main/ets/state/QuizRepository.ets:637:20
+ 'showToast' has been deprecated.
+[39m[39m
+[33mWARN: [33m[33mArkTS:WARN File: D:/code/ZCode/Deveco/Misaka-quiz/apps/harmony/entry/src/main/ets/state/QuizRepository.ets:637:20
+ Function may throw exceptions. Special handling is required.
+[39m[39m
+[33mWARN: [33m[33mArkTS:WARN File: D:/code/ZCode/Deveco/Misaka-quiz/apps/harmony/entry/src/main/ets/state/QuizRepository.ets:815:68
+ 'decodeWithStream' has been deprecated.
+[39m[39m
+[33mWARN: [33m[33mArkTS:WARN File: D:/code/ZCode/Deveco/Misaka-quiz/apps/harmony/entry/src/main/ets/state/PracticeContinuation.ets:64:80
+ To use this API, you need to apply for the permissions: ohos.permission.DISTRIBUTED_DATASYNC
+[39m[39m
+[33mWARN: [33m[33mArkTS:WARN File: D:/code/ZCode/Deveco/Misaka-quiz/apps/harmony/entry/src/main/ets/state/PracticeContinuation.ets:87:20
+ 'showToast' has been deprecated.
+[39m[39m
+[33mWARN: [33m[33mArkTS:WARN File: D:/code/ZCode/Deveco/Misaka-quiz/apps/harmony/entry/src/main/ets/state/PracticeContinuation.ets:87:20
+ Function may throw exceptions. Special handling is required.
+[39m[39m
+[33mWARN: [33m[33mArkTS:WARN File: D:/code/ZCode/Deveco/Misaka-quiz/apps/harmony/entry/src/main/ets/state/PracticeContinuation.ets:94:41
+ 'getState' has been deprecated.
+[39m[39m
+[33mWARN: [33m[33mArkTS:WARN File: D:/code/ZCode/Deveco/Misaka-quiz/apps/harmony/entry/src/main/ets/state/PracticeContinuation.ets:94:92
+ 'getState' has been deprecated.
+[39m[39m
+[33mWARN: [33m[33mArkTS:WARN File: D:/code/ZCode/Deveco/Misaka-quiz/apps/harmony/entry/src/main/ets/state/PracticeContinuation.ets:98:20
+ 'showToast' has been deprecated.
+[39m[39m
+[33mWARN: [33m[33mArkTS:WARN File: D:/code/ZCode/Deveco/Misaka-quiz/apps/harmony/entry/src/main/ets/state/PracticeContinuation.ets:98:20
+ Function may throw exceptions. Special handling is required.
+[39m[39m
+[33mWARN: [33m[33mArkTS:WARN File: D:/code/ZCode/Deveco/Misaka-quiz/apps/harmony/entry/src/main/ets/state/PracticeContinuation.ets:128:16
+ 'replaceUrl' has been deprecated.
+[39m[39m
+[33mWARN: [33m[33mArkTS:WARN File: D:/code/ZCode/Deveco/Misaka-quiz/apps/harmony/entry/src/main/ets/state/PracticeContinuation.ets:132:20
+ To use this API, you need to apply for the permissions: ohos.permission.DISTRIBUTED_DATASYNC
+[39m[39m
+[33mWARN: [33m[33mArkTS:WARN File: D:/code/ZCode/Deveco/Misaka-quiz/apps/harmony/entry/src/main/ets/state/PracticeContinuation.ets:188:20
+ To use this API, you need to apply for the permissions: ohos.permission.DISTRIBUTED_DATASYNC
+[39m[39m
+[33mWARN: [33m[33mArkTS:WARN File: D:/code/ZCode/Deveco/Misaka-quiz/apps/harmony/entry/src/main/ets/state/PracticeContinuation.ets:206:22
+ 'replaceUrl' has been deprecated.
+[39m[39m
+[33mWARN: [33m[33mArkTS:WARN File: D:/code/ZCode/Deveco/Misaka-quiz/apps/harmony/entry/src/main/ets/state/PracticeContinuation.ets:207:16
+ 'clear' has been deprecated.
+[39m[39m
+[33mWARN: [33m[33mArkTS:WARN File: D:/code/ZCode/Deveco/Misaka-quiz/apps/harmony/entry/src/main/ets/state/PracticeContinuation.ets:208:22
+ 'pushUrl' has been deprecated.
+[39m[39m
+[33mWARN: [33m[33mArkTS:WARN File: D:/code/ZCode/Deveco/Misaka-quiz/apps/harmony/entry/src/main/ets/entryability/EntryAbility.ets:57:20
+ Function may throw exceptions. Special handling is required.
+[39m[39m
+[33mWARN: [33m[33mArkTS:WARN File: D:/code/ZCode/Deveco/Misaka-quiz/apps/harmony/entry/src/main/ets/importer/ImportDecoder.ets:52:36
+ Function may throw exceptions. Special handling is required.
+[39m[39m
+[33mWARN: [33m[33mArkTS:WARN File: D:/code/ZCode/Deveco/Misaka-quiz/apps/harmony/entry/src/main/ets/importer/ImportDecoder.ets:54:36
+ Function may throw exceptions. Special handling is required.
+[39m[39m
+[33mWARN: [33m[33mArkTS:WARN File: D:/code/ZCode/Deveco/Misaka-quiz/apps/harmony/entry/src/main/ets/importer/ImportDecoder.ets:56:12
+ Function may throw exceptions. Special handling is required.
+[39m[39m
+[33mWARN: [33m[33mArkTS:WARN File: D:/code/ZCode/Deveco/Misaka-quiz/apps/harmony/entry/src/main/ets/importer/ImportDecoder.ets:58:12
+ Function may throw exceptions. Special handling is required.
+[39m[39m
+[33mWARN: [33m[33mArkTS:WARN File: D:/code/ZCode/Deveco/Misaka-quiz/apps/harmony/entry/src/main/ets/importer/ImportDecoder.ets:64:43
+ 'decodeWithStream' has been deprecated.
+[39m[39m
+[33mWARN: [33m[33mArkTS:WARN File: D:/code/ZCode/Deveco/Misaka-quiz/apps/harmony/entry/src/main/ets/importer/ImportDecoder.ets:68:36
+ Function may throw exceptions. Special handling is required.
+[39m[39m
+[33mWARN: [33m[33mArkTS:WARN File: D:/code/ZCode/Deveco/Misaka-quiz/apps/harmony/entry/src/main/ets/importer/ImportDecoder.ets:70:12
+ Function may throw exceptions. Special handling is required.
+[39m[39m
+[33mWARN: [33m[33mArkTS:WARN File: D:/code/ZCode/Deveco/Misaka-quiz/apps/harmony/entry/src/main/ets/importer/ImportDecoder.ets:72:12
+ Function may throw exceptions. Special handling is required.
+[39m[39m
+[33mWARN: [33m[33mArkTS:WARN File: D:/code/ZCode/Deveco/Misaka-quiz/apps/harmony/entry/src/main/ets/importer/ImportDecoder.ets:81:34
+ Function may throw exceptions. Special handling is required.
+[39m[39m
+[33mWARN: [33m[33mArkTS:WARN File: D:/code/ZCode/Deveco/Misaka-quiz/apps/harmony/entry/src/main/ets/importer/ImportDecoder.ets:87:38
+ Function may throw exceptions. Special handling is required.
+[39m[39m
+[33mWARN: [33m[33mArkTS:WARN File: D:/code/ZCode/Deveco/Misaka-quiz/apps/harmony/entry/src/main/ets/importer/ImportDecoder.ets:88:14
+ Function may throw exceptions. Special handling is required.
+[39m[39m
+[33mWARN: [33m[33mArkTS:WARN File: D:/code/ZCode/Deveco/Misaka-quiz/apps/harmony/entry/src/main/ets/importer/ImportDecoder.ets:211:49
+ 'decodeWithStream' has been deprecated.
+[39m[39m
+[33mWARN: [33m[33mArkTS:WARN File: D:/code/ZCode/Deveco/Misaka-quiz/apps/harmony/entry/src/main/ets/importer/ImportDecoder.ets:216:47
+ 'decodeWithStream' has been deprecated.
+[39m[39m
+[33mWARN: [33m[33mArkTS:WARN File: D:/code/ZCode/Deveco/Misaka-quiz/apps/harmony/entry/src/main/ets/importer/ImportDecoder.ets:267:10
+ Function may throw exceptions. Special handling is required.
+[39m[39m
+[33mWARN: [33m[33mArkTS:WARN File: D:/code/ZCode/Deveco/Misaka-quiz/apps/harmony/entry/src/main/ets/importer/ImportDecoder.ets:355:30
+ Function may throw exceptions. Special handling is required.
+[39m[39m
+[33mWARN: [33m[33mArkTS:WARN File: D:/code/ZCode/Deveco/Misaka-quiz/apps/harmony/entry/src/main/ets/importer/ImportDecoder.ets:386:33
+ 'packing' has been deprecated.
+[39m[39m
+[33mWARN: [33m[33mArkTS:WARN File: D:/code/ZCode/Deveco/Misaka-quiz/apps/harmony/entry/src/main/ets/ai/MisakaAiClient.ets:276:38
+ 'decodeWithStream' has been deprecated.
+[39m[39m
+[33mWARN: [33m[33mArkTS:WARN File: D:/code/ZCode/Deveco/Misaka-quiz/apps/harmony/entry/src/main/ets/pages/Index.ets:192:18
+ 'pushUrl' has been deprecated.
+[39m[39m
+[33mWARN: [33m[33mArkTS:WARN File: D:/code/ZCode/Deveco/Misaka-quiz/apps/harmony/entry/src/main/ets/pages/Index.ets:224:12
+ 'pushUrl' has been deprecated.
+[39m[39m
+[33mWARN: [33m[33mArkTS:WARN File: D:/code/ZCode/Deveco/Misaka-quiz/apps/harmony/entry/src/main/ets/pages/Index.ets:224:12
+ Function may throw exceptions. Special handling is required.
+[39m[39m
+[33mWARN: [33m[33mArkTS:WARN File: D:/code/ZCode/Deveco/Misaka-quiz/apps/harmony/entry/src/main/ets/pages/Index.ets:279:53
+ 'decodeWithStream' has been deprecated.
+[39m[39m
+[33mWARN: [33m[33mArkTS:WARN File: D:/code/ZCode/Deveco/Misaka-quiz/apps/harmony/entry/src/main/ets/pages/Index.ets:295:36
+ 'matchMediaSync' has been deprecated.
+[39m[39m
+[33mWARN: [33m[33mArkTS:WARN File: D:/code/ZCode/Deveco/Misaka-quiz/apps/harmony/entry/src/main/ets/pages/Index.ets:371:16
+ 'pushUrl' has been deprecated.
+[39m[39m
+[33mWARN: [33m[33mArkTS:WARN File: D:/code/ZCode/Deveco/Misaka-quiz/apps/harmony/entry/src/main/ets/pages/Index.ets:378:16
+ 'pushUrl' has been deprecated.
+[39m[39m
+[33mWARN: [33m[33mArkTS:WARN File: D:/code/ZCode/Deveco/Misaka-quiz/apps/harmony/entry/src/main/ets/pages/Index.ets:381:20
+ 'pushUrl' has been deprecated.
+[39m[39m
+[33mWARN: [33m[33mArkTS:WARN File: D:/code/ZCode/Deveco/Misaka-quiz/apps/harmony/entry/src/main/ets/pages/Index.ets:387:20
+ 'pushUrl' has been deprecated.
+[39m[39m
+[33mWARN: [33m[33mArkTS:WARN File: D:/code/ZCode/Deveco/Misaka-quiz/apps/harmony/entry/src/main/ets/pages/Index.ets:390:20
+ 'pushUrl' has been deprecated.
+[39m[39m
+[33mWARN: [33m[33mArkTS:WARN File: D:/code/ZCode/Deveco/Misaka-quiz/apps/harmony/entry/src/main/ets/pages/Index.ets:475:24
+ 'pushUrl' has been deprecated.
+[39m[39m
+[33mWARN: [33m[33mArkTS:WARN File: D:/code/ZCode/Deveco/Misaka-quiz/apps/harmony/entry/src/main/ets/pages/Index.ets:487:72
+ 'pushUrl' has been deprecated.
+[39m[39m
+[33mWARN: [33m[33mArkTS:WARN File: D:/code/ZCode/Deveco/Misaka-quiz/apps/harmony/entry/src/main/ets/pages/Index.ets:802:20
+ 'pushUrl' has been deprecated.
+[39m[39m
+[33mWARN: [33m[33mArkTS:WARN File: D:/code/ZCode/Deveco/Misaka-quiz/apps/harmony/entry/src/main/ets/pages/Index.ets:805:20
+ 'pushUrl' has been deprecated.
+[39m[39m
+[33mWARN: [33m[33mArkTS:WARN File: D:/code/ZCode/Deveco/Misaka-quiz/apps/harmony/entry/src/main/ets/pages/Index.ets:808:20
+ 'pushUrl' has been deprecated.
+[39m[39m
+[33mWARN: [33m[33mArkTS:WARN File: D:/code/ZCode/Deveco/Misaka-quiz/apps/harmony/entry/src/main/ets/pages/Index.ets:811:20
+ 'pushUrl' has been deprecated.
+[39m[39m
+[33mWARN: [33m[33mArkTS:WARN File: D:/code/ZCode/Deveco/Misaka-quiz/apps/harmony/entry/src/main/ets/pages/ContinuationPage.ets:13:12
+ 'replaceUrl' has been deprecated.
+[39m[39m
+[33mWARN: [33m[33mArkTS:WARN File: D:/code/ZCode/Deveco/Misaka-quiz/apps/harmony/entry/src/main/ets/pages/ContinuationPage.ets:13:12
+ Function may throw exceptions. Special handling is required.
+[39m[39m
+[33mWARN: [33m[33mArkTS:WARN File: D:/code/ZCode/Deveco/Misaka-quiz/apps/harmony/entry/src/main/ets/pages/PracticePage.ets:327:39
+ 'back' has been deprecated.
+[39m[39m
+[33mWARN: [33m[33mArkTS:WARN File: D:/code/ZCode/Deveco/Misaka-quiz/apps/harmony/entry/src/main/ets/pages/PracticePage.ets:489:14
+ 'back' has been deprecated.
+[39m[39m
+[33mWARN: [33m[33mArkTS:WARN File: D:/code/ZCode/Deveco/Misaka-quiz/apps/harmony/entry/src/main/ets/pages/PracticePage.ets:492:52
+ 'back' has been deprecated.
+[39m[39m
+[33mWARN: [33m[33mArkTS:WARN File: D:/code/ZCode/Deveco/Misaka-quiz/apps/harmony/entry/src/main/ets/pages/PracticePage.ets:504:36
+ 'matchMediaSync' has been deprecated.
+[39m[39m
+[33mWARN: [33m[33mArkTS:WARN File: D:/code/ZCode/Deveco/Misaka-quiz/apps/harmony/entry/src/main/ets/pages/PracticePage.ets:672:20
+ 'back' has been deprecated.
+[39m[39m
+[33mWARN: [33m[33mArkTS:WARN File: D:/code/ZCode/Deveco/Misaka-quiz/apps/harmony/entry/src/main/ets/pages/ExamSetupPage.ets:116:12
+ 'replaceUrl' has been deprecated.
+[39m[39m
+[33mWARN: [33m[33mArkTS:WARN File: D:/code/ZCode/Deveco/Misaka-quiz/apps/harmony/entry/src/main/ets/pages/ExamSetupPage.ets:116:12
+ Function may throw exceptions. Special handling is required.
+[39m[39m
+[33mWARN: [33m[33mArkTS:WARN File: D:/code/ZCode/Deveco/Misaka-quiz/apps/harmony/entry/src/main/ets/pages/ExamSetupPage.ets:170:20
+ 'back' has been deprecated.
+[39m[39m
+[33mWARN: [33m[33mArkTS:WARN File: D:/code/ZCode/Deveco/Misaka-quiz/apps/harmony/entry/src/main/ets/pages/ExamPage.ets:77:12
+ 'replaceUrl' has been deprecated.
+[39m[39m
+[33mWARN: [33m[33mArkTS:WARN File: D:/code/ZCode/Deveco/Misaka-quiz/apps/harmony/entry/src/main/ets/pages/ExamPage.ets:77:12
+ Function may throw exceptions. Special handling is required.
+[39m[39m
+[33mWARN: [33m[33mArkTS:WARN File: D:/code/ZCode/Deveco/Misaka-quiz/apps/harmony/entry/src/main/ets/pages/ExamPage.ets:105:14
+ 'replaceUrl' has been deprecated.
+[39m[39m
+[33mWARN: [33m[33mArkTS:WARN File: D:/code/ZCode/Deveco/Misaka-quiz/apps/harmony/entry/src/main/ets/pages/ExamPage.ets:105:14
+ Function may throw exceptions. Special handling is required.
+[39m[39m
+[33mWARN: [33m[33mArkTS:WARN File: D:/code/ZCode/Deveco/Misaka-quiz/apps/harmony/entry/src/main/ets/pages/ExamPage.ets:109:36
+ 'matchMediaSync' has been deprecated.
+[39m[39m
+[33mWARN: [33m[33mArkTS:WARN File: D:/code/ZCode/Deveco/Misaka-quiz/apps/harmony/entry/src/main/ets/pages/ExamPage.ets:122:16
+ 'replaceUrl' has been deprecated.
+[39m[39m
+[33mWARN: [33m[33mArkTS:WARN File: D:/code/ZCode/Deveco/Misaka-quiz/apps/harmony/entry/src/main/ets/pages/ExamPage.ets:297:24
+ 'back' has been deprecated.
+[39m[39m
+[33mWARN: [33m[33mArkTS:WARN File: D:/code/ZCode/Deveco/Misaka-quiz/apps/harmony/entry/src/main/ets/pages/ExamResultPage.ets:36:14
+ 'back' has been deprecated.
+[39m[39m
+[33mWARN: [33m[33mArkTS:WARN File: D:/code/ZCode/Deveco/Misaka-quiz/apps/harmony/entry/src/main/ets/pages/ExamResultPage.ets:79:24
+ 'back' has been deprecated.
+[39m[39m
+[33mWARN: [33m[33mArkTS:WARN File: D:/code/ZCode/Deveco/Misaka-quiz/apps/harmony/entry/src/main/ets/pages/BankListPage.ets:237:20
+ 'back' has been deprecated.
+[39m[39m
+[33mWARN: [33m[33mArkTS:WARN File: D:/code/ZCode/Deveco/Misaka-quiz/apps/harmony/entry/src/main/ets/pages/BankListPage.ets:251:20
+ 'pushUrl' has been deprecated.
+[39m[39m
+[33mWARN: [33m[33mArkTS:WARN File: D:/code/ZCode/Deveco/Misaka-quiz/apps/harmony/entry/src/main/ets/pages/BankListPage.ets:340:16
+ 'pushUrl' has been deprecated.
+[39m[39m
+[33mWARN: [33m[33mArkTS:WARN File: D:/code/ZCode/Deveco/Misaka-quiz/apps/harmony/entry/src/main/ets/pages/BankDetailPage.ets:33:27
+ 'getParams' has been deprecated.
+[39m[39m
+[33mWARN: [33m[33mArkTS:WARN File: D:/code/ZCode/Deveco/Misaka-quiz/apps/harmony/entry/src/main/ets/pages/BankDetailPage.ets:52:20
+ 'back' has been deprecated.
+[39m[39m
+[33mWARN: [33m[33mArkTS:WARN File: D:/code/ZCode/Deveco/Misaka-quiz/apps/harmony/entry/src/main/ets/pages/WrongBookPage.ets:114:14
+ 'pushUrl' has been deprecated.
+[39m[39m
+[33mWARN: [33m[33mArkTS:WARN File: D:/code/ZCode/Deveco/Misaka-quiz/apps/harmony/entry/src/main/ets/pages/WrongBookPage.ets:114:14
+ Function may throw exceptions. Special handling is required.
+[39m[39m
+[33mWARN: [33m[33mArkTS:WARN File: D:/code/ZCode/Deveco/Misaka-quiz/apps/harmony/entry/src/main/ets/pages/WrongBookPage.ets:120:14
+ 'pushUrl' has been deprecated.
+[39m[39m
+[33mWARN: [33m[33mArkTS:WARN File: D:/code/ZCode/Deveco/Misaka-quiz/apps/harmony/entry/src/main/ets/pages/WrongBookPage.ets:120:14
+ Function may throw exceptions. Special handling is required.
+[39m[39m
+[33mWARN: [33m[33mArkTS:WARN File: D:/code/ZCode/Deveco/Misaka-quiz/apps/harmony/entry/src/main/ets/pages/WrongBookPage.ets:175:20
+ 'back' has been deprecated.
+[39m[39m
+[33mWARN: [33m[33mArkTS:WARN File: D:/code/ZCode/Deveco/Misaka-quiz/apps/harmony/entry/src/main/ets/pages/WrongBookPage.ets:229:24
+ 'back' has been deprecated.
+[39m[39m
+[33mWARN: [33m[33mArkTS:WARN File: D:/code/ZCode/Deveco/Misaka-quiz/apps/harmony/entry/src/main/ets/pages/WrongBookPage.ets:356:18
+ 'back' has been deprecated.
+[39m[39m
+[33mWARN: [33m[33mArkTS:WARN File: D:/code/ZCode/Deveco/Misaka-quiz/apps/harmony/entry/src/main/ets/pages/WrongBookPage.ets:444:20
+ 'pushUrl' has been deprecated.
+[39m[39m
+[33mWARN: [33m[33mArkTS:WARN File: D:/code/ZCode/Deveco/Misaka-quiz/apps/harmony/entry/src/main/ets/pages/FavoritePage.ets:119:14
+ 'pushUrl' has been deprecated.
+[39m[39m
+[33mWARN: [33m[33mArkTS:WARN File: D:/code/ZCode/Deveco/Misaka-quiz/apps/harmony/entry/src/main/ets/pages/FavoritePage.ets:119:14
+ Function may throw exceptions. Special handling is required.
+[39m[39m
+[33mWARN: [33m[33mArkTS:WARN File: D:/code/ZCode/Deveco/Misaka-quiz/apps/harmony/entry/src/main/ets/pages/FavoritePage.ets:140:20
+ 'back' has been deprecated.
+[39m[39m
+[33mWARN: [33m[33mArkTS:WARN File: D:/code/ZCode/Deveco/Misaka-quiz/apps/harmony/entry/src/main/ets/pages/FavoritePage.ets:193:22
+ 'back' has been deprecated.
+[39m[39m
+[33mWARN: [33m[33mArkTS:WARN File: D:/code/ZCode/Deveco/Misaka-quiz/apps/harmony/entry/src/main/ets/pages/FavoritePage.ets:245:22
+ 'back' has been deprecated.
+[39m[39m
+[33mWARN: [33m[33mArkTS:WARN File: D:/code/ZCode/Deveco/Misaka-quiz/apps/harmony/entry/src/main/ets/pages/RecordsPage.ets:76:20
+ 'back' has been deprecated.
+[39m[39m
+[33mWARN: [33m[33mArkTS:WARN File: D:/code/ZCode/Deveco/Misaka-quiz/apps/harmony/entry/src/main/ets/pages/RecordsPage.ets:124:22
+ 'back' has been deprecated.
+[39m[39m
+[33mWARN: [33m[33mArkTS:WARN File: D:/code/ZCode/Deveco/Misaka-quiz/apps/harmony/entry/src/main/ets/pages/RecordsPage.ets:212:14
+ 'pushUrl' has been deprecated.
+[39m[39m
+[33mWARN: [33m[33mArkTS:WARN File: D:/code/ZCode/Deveco/Misaka-quiz/apps/harmony/entry/src/main/ets/pages/RecordDetailPage.ets:23:27
+ 'getParams' has been deprecated.
+[39m[39m
+[33mWARN: [33m[33mArkTS:WARN File: D:/code/ZCode/Deveco/Misaka-quiz/apps/harmony/entry/src/main/ets/pages/RecordDetailPage.ets:71:20
+ 'back' has been deprecated.
+[39m[39m
+[33mWARN: [33m[33mArkTS:WARN File: D:/code/ZCode/Deveco/Misaka-quiz/apps/harmony/entry/src/main/ets/pages/RecordDetailPage.ets:110:22
+ 'back' has been deprecated.
+[39m[39m
+[33mWARN: [33m[33mArkTS:WARN File: D:/code/ZCode/Deveco/Misaka-quiz/apps/harmony/entry/src/main/ets/pages/QuestionSearchPage.ets:107:20
+ 'back' has been deprecated.
+[39m[39m
+[33mWARN: [33m[33mArkTS:WARN File: D:/code/ZCode/Deveco/Misaka-quiz/apps/harmony/entry/src/main/ets/pages/QuestionSearchPage.ets:292:20
+ 'pushUrl' has been deprecated.
+[39m[39m
+[33mWARN: [33m[33mArkTS:WARN File: D:/code/ZCode/Deveco/Misaka-quiz/apps/harmony/entry/src/main/ets/pages/DataManagerPage.ets:181:20
+ 'back' has been deprecated.
+[39m[39m
+[33mWARN: [33m[33mArkTS:WARN File: D:/code/ZCode/Deveco/Misaka-quiz/apps/harmony/entry/src/main/ets/pages/DataManagerPage.ets:267:18
+ 'back' has been deprecated.
+[39m[39m
+[33mWARN: [33m[33mArkTS:WARN File: D:/code/ZCode/Deveco/Misaka-quiz/apps/harmony/entry/src/main/ets/pages/AppearancePage.ets:166:16
+ 'back' has been deprecated.
+[39m[39m
+[33mWARN: [33m[33mArkTS:WARN File: D:/code/ZCode/Deveco/Misaka-quiz/apps/harmony/entry/src/main/ets/pages/AppearancePage.ets:179:20
+ 'back' has been deprecated.
+[39m[39m
+[33mWARN: [33m[33mArkTS:WARN File: D:/code/ZCode/Deveco/Misaka-quiz/apps/harmony/entry/src/main/ets/pages/AiSettingsPage.ets:402:20
+ 'back' has been deprecated.
+[39m[39m
+[33mWARN: [33m[33mArkTS:WARN File: D:/code/ZCode/Deveco/Misaka-quiz/apps/harmony/entry/src/main/ets/pages/AboutPage.ets:40:20
+ 'back' has been deprecated.
+[39m[39m
+[33mWARN: [33m[33mArkTS:WARN File: D:/code/ZCode/Deveco/Misaka-quiz/apps/harmony/entry/src/main/ets/pages/AboutPage.ets:130:20
+ 'back' has been deprecated.
+[39m[39m
+[39m
+> hvigor [33mWARN: Will skip sign 'hos_hap'. No signingConfigs profile is configured in current project.
+             If needed, configure the signingConfigs in D:\code\ZCode\Deveco\Misaka-quiz\apps\harmony\build-profile.json5.[39m

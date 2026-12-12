@@ -1,22 +1,29 @@
 /**
  * M7 外观偏好页 — 对齐 Android AppearancePreferenceScreen。
- * 主题（浅/暗，setColorMode 全局切换）、Misaka 模式（开屏图+页面插画；鸿蒙无法动态切换应用图标，
+ * 主题、Misaka 模式（开屏图+页面插画；鸿蒙无法动态切换应用图标，
  * ponytail: 图标切换部分未移植，如需可在发布时更换静态图标）、保留开屏图、平板侧边导航、
  * 阅读显示（题干/选项字号、紧凑选项）。
  */
 import { router } from '@kit.ArkUI';
 import { common } from '@kit.AbilityKit';
 import { QuizRepository } from '../state/QuizRepository';
+import { ThemeMode } from '../state/QuizTheme';
 import { MisakaColors, PillButton, SmallChip, SettingToggleRow } from './common/QuizWidgets';
 import {
-  KEY_DARK_THEME_ENABLED, KEY_TABLET_SIDE_NAVIGATION_ENABLED, KEY_MISAKA_MODE_ENABLED,
+  KEY_TABLET_SIDE_NAVIGATION_ENABLED, KEY_MISAKA_MODE_ENABLED,
   KEY_STARTUP_SPLASH_ENABLED, KEY_QUESTION_FONT_SIZE_MODE, KEY_OPTION_FONT_SIZE_MODE,
-  KEY_COMPACT_OPTIONS_ENABLED, applyAppColorMode, applyAppWindowColors
+  KEY_COMPACT_OPTIONS_ENABLED
 } from '../state/AppSettings';
 
 @Entry
 @Component
 struct AppearancePage {
+
+  @StorageProp('quizThemeMode') themeMode: string = 'light';
+
+  private themeColors(): MisakaColors {
+    return MisakaColors.forMode(this.themeMode);
+  }
   private repo: QuizRepository = QuizRepository.getInstance();
   @State tick: number = 0;
 
@@ -26,18 +33,6 @@ struct AppearancePage {
 
   private bump(): void {
     this.tick += 1;
-  }
-
-  private chooseTheme(dark: boolean): void {
-    const s = this.repo.settings;
-    if (s.darkThemeEnabled === dark) {
-      return;
-    }
-    s.darkThemeEnabled = dark;
-    s.putBool(KEY_DARK_THEME_ENABLED, dark);
-    applyAppColorMode(this.context(), dark);
-    void applyAppWindowColors(this.context(), dark);
-    this.bump();
   }
 
   private toggleBool(field: string, key: string): void {
@@ -83,10 +78,10 @@ struct AppearancePage {
       Text(label)
         .fontSize(15)
         .fontWeight(FontWeight.Medium)
-        .fontColor(MisakaColors.TEXT)
+        .fontColor(this.themeColors().TEXT)
       Text(desc)
         .fontSize(12)
-        .fontColor(MisakaColors.TEXT_SUB)
+        .fontColor(this.themeColors().TEXT_SUB)
       Row({ space: 10 }) {
         ForEach(['small', 'standard', 'large'], (mode: string) => {
           SmallChip({ label: mode === 'small' ? '小' : (mode === 'large' ? '大' : '标准'), active: this.currentFontMode(kind) === mode, onTap: (): void => {
@@ -112,13 +107,16 @@ struct AppearancePage {
           Text('主题')
             .fontSize(15)
             .fontWeight(FontWeight.Medium)
-            .fontColor(MisakaColors.TEXT)
+            .fontColor(this.themeColors().TEXT)
           Row({ space: 10 }) {
-            SmallChip({ label: '浅色', active: !this.repo.settings.darkThemeEnabled, onTap: (): void => {
-              this.chooseTheme(false);
+            SmallChip({ label: '浅色', active: this.themeMode === ThemeMode.Light, onTap: (): void => {
+              this.repo.settings.setTheme(this.context(), ThemeMode.Light);
             } })
-            SmallChip({ label: '暗色', active: this.repo.settings.darkThemeEnabled, onTap: (): void => {
-              this.chooseTheme(true);
+            SmallChip({ label: '暗色', active: this.themeMode === ThemeMode.Dark, onTap: (): void => {
+              this.repo.settings.setTheme(this.context(), ThemeMode.Dark);
+            } })
+            SmallChip({ label: '护眼', active: this.themeMode === ThemeMode.EyeCare, onTap: (): void => {
+              this.repo.settings.setTheme(this.context(), ThemeMode.EyeCare);
             } })
           }
           .width('100%')
@@ -139,7 +137,7 @@ struct AppearancePage {
         } })
       }
       .padding(14)
-      .backgroundColor(MisakaColors.CARD)
+      .backgroundColor(this.themeColors().CARD)
       .borderRadius(14)
       .width('100%')
 
@@ -158,7 +156,7 @@ struct AppearancePage {
         } })
       }
       .padding(14)
-      .backgroundColor(MisakaColors.CARD)
+      .backgroundColor(this.themeColors().CARD)
       .borderRadius(14)
       .width('100%')
 
@@ -184,7 +182,7 @@ struct AppearancePage {
         Blank()
         Text(this.tick >= 0 ? 'Appearance' : '')
           .fontSize(13)
-          .fontColor(MisakaColors.TEXT_SUB)
+          .fontColor(this.themeColors().TEXT_SUB)
       }
       .width('100%')
       .padding(16)
@@ -207,6 +205,6 @@ struct AppearancePage {
     }
     .width('100%')
     .height('100%')
-    .backgroundColor(MisakaColors.BG)
+    .backgroundColor(this.themeColors().BG)
   }
 }

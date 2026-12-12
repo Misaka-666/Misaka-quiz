@@ -7,6 +7,7 @@ import { picker } from '@kit.CoreFileKit';
 import { fileIo } from '@kit.CoreFileKit';
 import { common } from '@kit.AbilityKit';
 import { QuizRepository } from '../state/QuizRepository';
+import { AiSingleQuestionCache } from '../ai/AiSingleQuestionCache';
 import { QuizBank } from '../domain/Models';
 import { readUriBytes, baseNameOf } from '../importer/ImportDecoder';
 import { MisakaColors, PillButton, InfoNotice } from './common/QuizWidgets';
@@ -34,6 +35,12 @@ function writeBytesToUri(uri: string, bytes: ArrayBuffer): boolean {
 @Entry
 @Component
 struct DataManagerPage {
+
+  @StorageProp('quizThemeMode') themeMode: string = 'light';
+
+  private themeColors(): MisakaColors {
+    return MisakaColors.forMode(this.themeMode);
+  }
   private repo: QuizRepository = QuizRepository.getInstance();
   @State tick: number = 0;
   @State busy: boolean = false;
@@ -164,6 +171,7 @@ struct DataManagerPage {
         value: '确认清除',
         action: (): void => {
           this.repo.clearAllLocalData();
+          AiSingleQuestionCache.clearAll(this.context().filesDir);
           this.selectedBanks = {};
           this.report('已清除本地全部数据。', true);
         }
@@ -186,7 +194,7 @@ struct DataManagerPage {
         Blank()
         Text(this.tick >= 0 ? `${this.repo.banks.length} 个题库 · ${this.repo.totalQuestionCount()} 题` : '')
           .fontSize(13)
-          .fontColor(MisakaColors.TEXT_SUB)
+          .fontColor(this.themeColors().TEXT_SUB)
       }
       .width('100%')
       .padding(16)
@@ -209,8 +217,9 @@ struct DataManagerPage {
     }
     .width('100%')
     .height('100%')
-    .backgroundColor(MisakaColors.BG)
+    .backgroundColor(this.themeColors().BG)
     .bindSheet($$this.showBankSheet, this.bankSheet(), {
+      backgroundColor: this.themeColors().PAPER_SURFACE,
       height: SheetSize.FIT_CONTENT,
       dragBar: true
     })
@@ -252,7 +261,7 @@ struct DataManagerPage {
         }
       }
       .constraintSize({ maxWidth: 760 })
-      .backgroundColor(MisakaColors.CARD)
+      .backgroundColor(this.themeColors().CARD)
       .borderRadius(12)
       .padding(14)
       .width('100%')
@@ -277,15 +286,15 @@ struct DataManagerPage {
       Text(title)
         .fontSize(16)
         .fontWeight(FontWeight.Medium)
-        .fontColor(warning ? MisakaColors.WARN : MisakaColors.TEXT)
+        .fontColor(warning ? this.themeColors().WARN : this.themeColors().TEXT)
       Text(desc)
         .fontSize(12)
-        .fontColor(MisakaColors.TEXT_SUB)
+        .fontColor(this.themeColors().TEXT_SUB)
     }
     .layoutWeight(1)
     .padding({ top: 16, bottom: 16 })
     .borderRadius(10)
-    .backgroundColor(warning ? MisakaColors.AMBER_SOFT : MisakaColors.MUTED)
+    .backgroundColor(warning ? this.themeColors().AMBER_SOFT : this.themeColors().MUTED)
     .opacity(enabled ? 1 : 0.45)
     .onClick((): void => {
       if (enabled) {
@@ -304,13 +313,13 @@ struct DataManagerPage {
       if (this.repo.banks.length === 0) {
         Text('当前没有可导出的题库。')
           .fontSize(14)
-          .fontColor(MisakaColors.TEXT_SUB)
+          .fontColor(this.themeColors().TEXT_SUB)
           .padding(12)
       } else {
         Row({ space: 10 }) {
           Text(this.allBankIdsSelected() ? '取消全选' : '全选')
             .fontSize(14)
-            .fontColor(MisakaColors.PRIMARY)
+            .fontColor(this.themeColors().PRIMARY)
             .onClick((): void => {
               const next: Record<string, boolean> = {};
               const selectAll = !this.allBankIdsSelected();
@@ -323,7 +332,7 @@ struct DataManagerPage {
           Blank()
           Text(`已选 ${this.selectedBankIdSet().size} 个`)
             .fontSize(13)
-            .fontColor(MisakaColors.TEXT_SUB)
+            .fontColor(this.themeColors().TEXT_SUB)
         }
         .width('100%')
         Scroll() {
@@ -332,7 +341,7 @@ struct DataManagerPage {
               Row({ space: 10 }) {
                 Checkbox()
                   .select(this.selectedBanks[bank.id] ?? false)
-                  .selectedColor(MisakaColors.PRIMARY)
+                  .selectedColor(this.themeColors().PRIMARY)
                   .onChange((checked: boolean): void => {
                     this.selectedBanks[bank.id] = checked;
                     this.tick += 1;
@@ -345,7 +354,7 @@ struct DataManagerPage {
                     .textOverflow({ overflow: TextOverflow.Ellipsis })
                   Text(`${bank.groupName} · ${bank.questions.length} 题`)
                     .fontSize(12)
-                    .fontColor(MisakaColors.TEXT_SUB)
+                    .fontColor(this.themeColors().TEXT_SUB)
                 }
                 .layoutWeight(1)
                 .alignItems(HorizontalAlign.Start)
@@ -368,6 +377,6 @@ struct DataManagerPage {
     }
     .width('100%')
     .padding(16)
-    .backgroundColor(MisakaColors.BG)
+    .backgroundColor(this.themeColors().BG)
   }
 }

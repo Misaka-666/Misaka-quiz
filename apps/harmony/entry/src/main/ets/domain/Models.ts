@@ -136,6 +136,7 @@ export class WrongQuestionEntry {
   reviewRightCount: number;
   streakCorrectCount: number;
   lastWrongAt: number;
+  lastWrongJudgeRepaired: boolean = false;
   lastCorrectAt: number | null;
   status: string;
   lastReviewedAt: number | null;
@@ -659,6 +660,9 @@ export function wrongEntryToJson(e: WrongQuestionEntry, registerAsset?: (image: 
   if (e.lastCorrectAt !== null) {
     json['lastCorrectAt'] = e.lastCorrectAt;
   }
+  if (e.lastWrongJudgeRepaired) {
+    json['lastWrongJudgeRepaired'] = true;
+  }
   if (e.lastReviewedAt !== null) {
     json['lastReviewedAt'] = e.lastReviewedAt;
   }
@@ -684,6 +688,7 @@ export function parseWrongEntry(raw: Object): WrongQuestionEntry | null {
   entry.reviewRightCount = optNum(json, 'reviewRightCount', fallbackCount);
   entry.streakCorrectCount = optNum(json, 'streakCorrectCount', fallbackCount);
   entry.lastWrongAt = optNum(json, 'lastWrongAt', timestamp);
+  entry.lastWrongJudgeRepaired = optBool(json, 'lastWrongJudgeRepaired', false);
   entry.lastCorrectAt = optNullableNum(json, 'lastCorrectAt');
   entry.status = normalizedStatus;
   entry.lastReviewedAt = optNullableNum(json, 'lastReviewedAt');

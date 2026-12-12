@@ -134,14 +134,14 @@ export default class EntryAbility extends UIAbility {
           hilog.error(DOMAIN, 'testTag', 'Failed to load the content. Cause: %{public}s', JSON.stringify(err));
           return;
         }
-        void applyAppWindowColors(this.context, QuizRepository.getInstance().settings.darkThemeEnabled);
+        void applyAppWindowColors(this.context, QuizRepository.getInstance().settings.themeMode);
         if (this.restoring) { this.restoring = false; PracticeContinuation.get()?.receive(); }
         hilog.info(DOMAIN, 'testTag', 'Succeeded in loading the content.');
       });
     };
     SettingsStore.init(this.context).then((): void => {
       QuizRepository.getInstance().loadSettings();
-      applyAppColorMode(this.context, QuizRepository.getInstance().settings.darkThemeEnabled);
+      applyAppColorMode(this.context, QuizRepository.getInstance().settings.themeMode);
       loadMainPage();
     }).catch((): void => {
       loadMainPage();

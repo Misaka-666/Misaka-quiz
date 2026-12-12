@@ -11,6 +11,12 @@ const PROJECT_URL = 'https://github.com/reiqr/misaka-quiz';
 @Entry
 @Component
 struct AboutPage {
+
+  @StorageProp('quizThemeMode') themeMode: string = 'light';
+
+  private themeColors(): MisakaColors {
+    return MisakaColors.forMode(this.themeMode);
+  }
   private repo: QuizRepository = QuizRepository.getInstance();
   @State openStatus: string = '';
   @State openWarning: boolean = false;
@@ -45,7 +51,7 @@ struct AboutPage {
         Blank()
         Text('About')
           .fontSize(13)
-          .fontColor(MisakaColors.TEXT_SUB)
+          .fontColor(this.themeColors().TEXT_SUB)
       }
       .width('100%')
       .padding(16)
@@ -55,7 +61,7 @@ struct AboutPage {
           Column({ space: 10 }) {
             Text('我是 Misaka，欢迎关注。')
               .fontSize(14)
-              .fontColor(MisakaColors.TEXT_SUB)
+              .fontColor(this.themeColors().TEXT_SUB)
               .width('100%')
             if (this.repo.settings.misakaModeEnabled) {
               Image($r('app.media.illus_me'))
@@ -74,7 +80,7 @@ struct AboutPage {
               .width('100%')
             Text(PROJECT_URL)
               .fontSize(14)
-              .fontColor(MisakaColors.PRIMARY)
+              .fontColor(this.themeColors().PRIMARY)
               .width('100%')
             Row() {
               PillButton({ label: '打开 GitHub 项目页', primary: true, isEnabled: true, onTap: (): void => {
@@ -84,7 +90,7 @@ struct AboutPage {
             .width('100%')
           }
           .padding(14)
-          .backgroundColor(MisakaColors.CARD)
+          .backgroundColor(this.themeColors().CARD)
           .borderRadius(14)
           .width('100%')
 
@@ -95,12 +101,12 @@ struct AboutPage {
               .width('100%')
             Text('Misaka Quiz 是一个面向本地题库导入、练习、考试、错题复习和学习记录管理的刷题工具。鸿蒙原生版本重点优化阔折叠展开态与平板大屏体验。')
               .fontSize(14)
-              .fontColor(MisakaColors.TEXT_SUB)
+              .fontColor(this.themeColors().TEXT_SUB)
               .lineHeight(22)
               .width('100%')
           }
           .padding(14)
-          .backgroundColor(MisakaColors.CARD)
+          .backgroundColor(this.themeColors().CARD)
           .borderRadius(14)
           .width('100%')
 
@@ -111,12 +117,12 @@ struct AboutPage {
               .width('100%')
             Text('题库、错题本和学习记录默认保存在本机。发布包不应包含用户本地导入数据。')
               .fontSize(14)
-              .fontColor(MisakaColors.TEXT_SUB)
+              .fontColor(this.themeColors().TEXT_SUB)
               .lineHeight(22)
               .width('100%')
           }
           .padding(14)
-          .backgroundColor(MisakaColors.CARD)
+          .backgroundColor(this.themeColors().CARD)
           .borderRadius(14)
           .width('100%')
 
@@ -140,7 +146,7 @@ struct AboutPage {
     }
     .width('100%')
     .height('100%')
-    .backgroundColor(MisakaColors.BG)
+    .backgroundColor(this.themeColors().BG)
   }
 
 }

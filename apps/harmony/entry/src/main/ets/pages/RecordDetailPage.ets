@@ -4,8 +4,9 @@
  */
 import { router } from '@kit.ArkUI';
 import { QuizRepository } from '../state/QuizRepository';
-import { StudyRecord, StudyQuestionResult, Option } from '../domain/Models';
+import { StudyRecord, StudyQuestionResult, QuestionType, Option } from '../domain/Models';
 import { hasStructuredAnswers, expectedAnswerText, userAnswerText } from '../importer/model/MultiBlankSupport';
+import { formatJudgeAnswer } from '../importer/model/JudgeAnswer';
 import {
   MisakaColors, PillButton, StatusChip, TypeBadge, InfoNotice, OptionAnalysisText,
   formatShortTimestamp, formatClockSeconds, formatScoreValue
@@ -14,6 +15,12 @@ import {
 @Entry
 @Component
 struct RecordDetailPage {
+
+  @StorageProp('quizThemeMode') themeMode: string = 'light';
+
+  private themeColors(): MisakaColors {
+    return MisakaColors.forMode(this.themeMode);
+  }
   private repo: QuizRepository = QuizRepository.getInstance();
   @State tick: number = 0;
   @State recordId: string = '';
@@ -47,12 +54,16 @@ struct RecordDetailPage {
       const blanks = result.userBlankAnswers.length > 0 ? result.userBlankAnswers : result.userAnswer;
       return `你的答案：\n${userAnswerText(blanks)}`;
     }
-    const text = result.userAnswer.join(' / ');
+    const text = (question.type === QuestionType.JUDGE ? formatJudgeAnswer(result.userAnswer, question.options) : '') ||
+      result.userAnswer.join(' / ');
     return `你的答案：${text.length > 0 ? text : '未作答'}`;
   }
 
   private correctAnswerDisplay(result: StudyQuestionResult): string {
     const question = result.question;
+    if (question.type === QuestionType.JUDGE) {
+      return `正确答案：${formatJudgeAnswer(question.answer, question.options) || '未识别答案'}`;
+    }
     if (hasStructuredAnswers(question)) {
       const text = result.answerText.trim().length > 0
         ? result.answerText : expectedAnswerText(question.blankAnswers);
@@ -96,7 +107,7 @@ struct RecordDetailPage {
     }
     .width('100%')
     .height('100%')
-    .backgroundColor(MisakaColors.BG)
+    .backgroundColor(this.themeColors().BG)
   }
 
   @Builder
@@ -162,34 +173,34 @@ struct RecordDetailPage {
         .width('100%')
       Text(`题量：${record.total} 题`)
         .fontSize(13)
-        .fontColor(MisakaColors.TEXT_SUB)
+        .fontColor(this.themeColors().TEXT_SUB)
         .width('100%')
       Text(`进入时间：${formatShortTimestamp(record.startedAt !== null ? record.startedAt : record.timestamp)}`)
         .fontSize(13)
-        .fontColor(MisakaColors.TEXT_SUB)
+        .fontColor(this.themeColors().TEXT_SUB)
         .width('100%')
       Text(`完成时间：${formatShortTimestamp(record.timestamp)}`)
         .fontSize(13)
-        .fontColor(MisakaColors.TEXT_SUB)
+        .fontColor(this.themeColors().TEXT_SUB)
         .width('100%')
       Text(`用时：${record.durationSeconds !== null ? formatClockSeconds(record.durationSeconds) : '未记录'}${record.autoSubmitted ? ' · 自动交卷' : ''}`)
         .fontSize(13)
-        .fontColor(MisakaColors.TEXT_SUB)
+        .fontColor(this.themeColors().TEXT_SUB)
         .width('100%')
       Text(`正确：${record.correct} 题 · 错误：${Math.max(0, record.total - record.correct)} 题 · 正确率：${record.total === 0 ? 0 : Math.floor(record.correct * 100 / record.total)}%`)
         .fontSize(13)
-        .fontColor(MisakaColors.TEXT_SUB)
+        .fontColor(this.themeColors().TEXT_SUB)
         .width('100%')
       if (record.totalScore !== null && record.earnedScore !== null) {
         Text(`得分：${formatScoreValue(record.earnedScore)} / ${formatScoreValue(record.totalScore)} 分`)
           .fontSize(14)
           .fontWeight(FontWeight.Bold)
-          .fontColor(MisakaColors.PRIMARY)
+          .fontColor(this.themeColors().PRIMARY)
           .width('100%')
       }
     }
     .padding(16)
-    .backgroundColor(MisakaColors.CARD)
+    .backgroundColor(this.themeColors().CARD)
     .borderRadius(14)
     .width('100%')
   }
@@ -209,7 +220,7 @@ struct RecordDetailPage {
       if (result.sourceBankName !== null && result.sourceBankName.length > 0) {
         Text(`来源：${result.sourceBankName}`)
           .fontSize(12)
-          .fontColor(MisakaColors.TEXT_SUB)
+          .fontColor(this.themeColors().TEXT_SUB)
           .width('100%')
       }
       Text(result.question.question)
@@ -220,7 +231,7 @@ struct RecordDetailPage {
         Column({ space: 3 }) {
           Text(`${option.key}. ${option.text}`)
             .fontSize(13)
-            .fontColor(MisakaColors.TEXT)
+            .fontColor(this.themeColors().TEXT)
             .width('100%')
           OptionAnalysisText({ reason: option.analysis })
         }
@@ -228,27 +239,27 @@ struct RecordDetailPage {
       }, (option: Option): string => option.key)
       Text(this.userAnswerDisplay(result))
         .fontSize(13)
-        .fontColor(MisakaColors.TEXT_SUB)
+        .fontColor(this.themeColors().TEXT_SUB)
         .width('100%')
       Text(this.correctAnswerDisplay(result))
         .fontSize(13)
-        .fontColor(MisakaColors.TEXT_SUB)
+        .fontColor(this.themeColors().TEXT_SUB)
         .width('100%')
       if (result.maxScore !== null && result.earnedScore !== null) {
         Text(`得分：${formatScoreValue(result.earnedScore)} / ${formatScoreValue(result.maxScore)} 分`)
           .fontSize(13)
-          .fontColor(MisakaColors.TEXT_SUB)
+          .fontColor(this.themeColors().TEXT_SUB)
           .width('100%')
       }
       if (result.question.analysis.trim().length > 0) {
         Text(`总解析：${result.question.analysis}`)
           .fontSize(13)
-          .fontColor(MisakaColors.TEXT_SUB)
+          .fontColor(this.themeColors().TEXT_SUB)
           .width('100%')
       }
     }
     .padding(12)
-    .backgroundColor(MisakaColors.CARD)
+    .backgroundColor(this.themeColors().CARD)
     .borderRadius(14)
     .width('100%')
   }

@@ -4,6 +4,7 @@
  * 保证同一会话种子下选项顺序稳定（跨页面重渲染不跳变）。
  */
 import { Question, QuestionType, Option } from '../domain/Models';
+import { judgeOptions } from '../importer/model/JudgeAnswer';
 
 const MULTIPLIER = 0x5DEECE66D; // 25214903917
 const ADDEND = 0xB;
@@ -120,7 +121,7 @@ export function practiceDisplayOptions(
   const canShuffle = shuffleEnabled &&
     (question.type === QuestionType.SINGLE || question.type === QuestionType.MULTIPLE) &&
     question.options.length > 1;
-  let ordered: Option[] = question.options;
+  let ordered: Option[] = question.type === QuestionType.JUDGE ? judgeOptions(question.options) : question.options;
   if (canShuffle) {
     ordered = shuffle(question.options, new JavaRandom(sessionShuffleSeed(sessionSeed, sessionKey, question)));
   }

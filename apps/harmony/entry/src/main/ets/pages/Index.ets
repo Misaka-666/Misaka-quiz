@@ -2,7 +2,7 @@
  * M4 主壳（M7 体验完整度） — 底部四 Tab（首页/练习/导入/我的），对齐 Android MisakaAppShell。
  * 首页：数据快照 + 快捷入口 + 练习/考试入口；练习：设置面板（顺序/题量/题型/模式/背题）；
  * 导入：内嵌 ImportPage 面板 + 内置 C1 题库；我的：外观/数据/关于入口 + 刷题偏好 + 版本。
- * M7：暗色模式（资源 Token 自切，入口在外观偏好/我的快速切换）；阔折叠展开态（≥600vp 且开关开）
+ * 主题入口在外观偏好和「我的」页。阔折叠展开态（≥600vp 且开关开）
  * 侧边导航替代底部栏；Misaka 模式开屏浮层（1450ms 保持 + 420ms 淡出，对齐 Android MisakaMotion）。
  * 注意：全局 @Builder 调用后不能链修饰符，宽/边距参数经 PillButton 的 grow/fixedWidth 传入。
  */
@@ -11,6 +11,7 @@ import { util } from '@kit.ArkTS';
 import { resourceManager } from '@kit.LocalizationKit';
 import { common } from '@kit.AbilityKit';
 import { QuizRepository } from '../state/QuizRepository';
+import { ThemeMode } from '../state/QuizTheme';
 import { QuestionType } from '../domain/Models';
 import {
   PRACTICE_MODE_INSTANT, PRACTICE_MODE_BATCH, PRACTICE_ORDER_RANDOM, PRACTICE_ORDER_SEQUENTIAL,
@@ -28,8 +29,7 @@ import {
   KEY_PRACTICE_AUTO_NEXT_ENABLED, KEY_PRACTICE_BATCH_AUTO_NEXT_ENABLED,
   KEY_PRACTICE_PREFERRED_COUNT_MODE, KEY_PRACTICE_PREFERRED_CUSTOM_COUNT,
   KEY_PRACTICE_PREFERRED_ORDER_MODE, KEY_PRACTICE_PREFERRED_MODE, KEY_PRACTICE_PREFERRED_BATCH_SIZE_MODE,
-  KEY_PRACTICE_PREFERRED_BATCH_CUSTOM_SIZE, KEY_PRACTICE_PREFERRED_TYPE_NAMES,
-  KEY_DARK_THEME_ENABLED, applyAppColorMode, applyAppWindowColors
+  KEY_PRACTICE_PREFERRED_BATCH_CUSTOM_SIZE, KEY_PRACTICE_PREFERRED_TYPE_NAMES
 } from '../state/AppSettings';
 
 // 对齐 Android MisakaMotion：开屏保持/淡出时长
@@ -39,6 +39,12 @@ const SPLASH_FADE_MILLIS = 420;
 @Entry
 @Component
 struct Index {
+
+  @StorageProp('quizThemeMode') themeMode: string = 'light';
+
+  private themeColors(): MisakaColors {
+    return MisakaColors.forMode(this.themeMode);
+  }
   private repo: QuizRepository = QuizRepository.getInstance();
   @State currentTab: number = 0;
   @State tick: number = 0;
@@ -74,15 +80,23 @@ struct Index {
     return this.isWide && this.repo.settings.tabletSideNavigationEnabled;
   }
 
-  // ---------- 深浅色 ----------
-
-  private toggleDarkTheme(): void {
-    const s = this.repo.settings;
-    s.darkThemeEnabled = !s.darkThemeEnabled;
-    s.putBool(KEY_DARK_THEME_ENABLED, s.darkThemeEnabled);
-    applyAppColorMode(this.context(), s.darkThemeEnabled);
-    void applyAppWindowColors(this.context(), s.darkThemeEnabled);
-    this.bump();
+  @Builder
+  themeMenu() {
+    Menu() {
+      MenuItem({ content: '浅色' })
+        .selected(this.themeMode === ThemeMode.Light)
+        .contentFontColor(this.themeColors().TEXT)
+        .onClick((): void => this.repo.settings.setTheme(this.context(), ThemeMode.Light))
+      MenuItem({ content: '暗色' })
+        .selected(this.themeMode === ThemeMode.Dark)
+        .contentFontColor(this.themeColors().TEXT)
+        .onClick((): void => this.repo.settings.setTheme(this.context(), ThemeMode.Dark))
+      MenuItem({ content: '护眼' })
+        .selected(this.themeMode === ThemeMode.EyeCare)
+        .contentFontColor(this.themeColors().TEXT)
+        .onClick((): void => this.repo.settings.setTheme(this.context(), ThemeMode.EyeCare))
+    }
+    .backgroundColor(this.themeColors().CARD)
   }
 
   // ---------- 开屏浮层 ----------
@@ -327,14 +341,14 @@ struct Index {
           Text('Misaka Quiz')
             .fontSize(26)
             .fontWeight(FontWeight.Bold)
-            .fontColor(MisakaColors.ON_BRAND)
+            .fontColor(this.themeColors().ON_BRAND)
           Text(`${APP_VERSION_LABEL} · 鸿蒙原生`)
             .fontSize(13)
-            .fontColor(MisakaColors.ON_BRAND_SUB)
+            .fontColor(this.themeColors().ON_BRAND_SUB)
         }
         .width('100%')
         .padding(24)
-        .backgroundColor(MisakaColors.PRIMARY)
+        .backgroundColor(this.themeColors().PRIMARY)
         .borderRadius(20)
         .alignItems(HorizontalAlign.Start)
 
@@ -400,15 +414,15 @@ struct Index {
       Text(value)
         .fontSize(17)
         .fontWeight(FontWeight.Bold)
-        .fontColor(MisakaColors.TEXT)
+        .fontColor(this.themeColors().TEXT)
         .maxLines(maxLines)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
       Text(label)
         .fontSize(12)
-        .fontColor(MisakaColors.TEXT_SUB)
+        .fontColor(this.themeColors().TEXT_SUB)
     }
     .padding(12)
-    .backgroundColor(MisakaColors.CARD)
+    .backgroundColor(this.themeColors().CARD)
     .borderRadius(14)
     .layoutWeight(1)
     .alignItems(HorizontalAlign.Start)
@@ -420,13 +434,13 @@ struct Index {
       Text(label)
         .fontSize(15)
         .fontWeight(FontWeight.Medium)
-        .fontColor(MisakaColors.TEXT)
+        .fontColor(this.themeColors().TEXT)
       Text(value)
         .fontSize(12)
-        .fontColor(MisakaColors.TEXT_SUB)
+        .fontColor(this.themeColors().TEXT_SUB)
     }
     .padding(14)
-    .backgroundColor(MisakaColors.CARD)
+    .backgroundColor(this.themeColors().CARD)
     .borderRadius(14)
     .layoutWeight(1)
     .alignItems(HorizontalAlign.Start)
@@ -446,12 +460,12 @@ struct Index {
             Text(this.activeBankName())
               .fontSize(18)
               .fontWeight(FontWeight.Bold)
-              .fontColor(MisakaColors.TEXT)
+              .fontColor(this.themeColors().TEXT)
               .maxLines(2)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
             Text(`可用 ${this.poolCount()} 题 · 可在首页-题库管理切换`)
               .fontSize(12)
-              .fontColor(MisakaColors.TEXT_SUB)
+              .fontColor(this.themeColors().TEXT_SUB)
               .maxLines(1)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
           }
@@ -464,7 +478,7 @@ struct Index {
         }
         .width('100%')
         .padding(14)
-        .backgroundColor(MisakaColors.CARD)
+        .backgroundColor(this.themeColors().CARD)
         .borderRadius(14)
         .alignItems(VerticalAlign.Center)
 
@@ -507,7 +521,7 @@ struct Index {
         .width('100%')
         Text(this.orderMode === PRACTICE_ORDER_RANDOM ? '从已选题型中随机抽题。' : '按当前题库顺序从指定起点取题。')
           .fontSize(12)
-          .fontColor(MisakaColors.TEXT_SUB)
+          .fontColor(this.themeColors().TEXT_SUB)
 
         if (this.orderMode === PRACTICE_ORDER_SEQUENTIAL) {
           Text('顺序起点')
@@ -542,11 +556,11 @@ struct Index {
           if (this.tick % 2 === 0) {
             Text(this.sequentialRangeText())
               .fontSize(12)
-              .fontColor(MisakaColors.TEXT_SUB)
+              .fontColor(this.themeColors().TEXT_SUB)
           } else {
             Text(this.sequentialRangeText())
               .fontSize(12)
-              .fontColor(MisakaColors.TEXT_SUB)
+              .fontColor(this.themeColors().TEXT_SUB)
           }
           PillButton({ label: '清除顺序进度', primary: false, isEnabled: true, onTap: (): void => {
             this.repo.resetSequentialProgress();
@@ -562,7 +576,7 @@ struct Index {
             this.bump();
           } })
         }
-        .backgroundColor(MisakaColors.CARD)
+        .backgroundColor(this.themeColors().CARD)
         .borderRadius(12)
         .padding(8)
         .width('100%')
@@ -584,7 +598,7 @@ struct Index {
           .width('100%')
           Text(this.practiceMode === PRACTICE_MODE_BATCH ? '按每组题数连续做题，提交本组后统一看解析。' : '每题提交后立即查看结果和解析。')
             .fontSize(12)
-            .fontColor(MisakaColors.TEXT_SUB)
+            .fontColor(this.themeColors().TEXT_SUB)
           if (this.practiceMode === PRACTICE_MODE_BATCH) {
             Text('每组题数')
               .fontSize(15)
@@ -684,7 +698,7 @@ struct Index {
         Blank()
         Text(`可用 ${this.selectedAvailable()} 题`)
           .fontSize(12)
-          .fontColor(MisakaColors.TEXT_SUB)
+          .fontColor(this.themeColors().TEXT_SUB)
       }
       .width('100%')
       if (this.selectedAvailable() > 0) {
@@ -747,23 +761,21 @@ struct Index {
             Text('Me')
               .fontSize(13)
               .fontWeight(FontWeight.Bold)
-              .fontColor(MisakaColors.PRIMARY)
+              .fontColor(this.themeColors().PRIMARY)
             Text('设置与资料')
               .fontSize(24)
               .fontWeight(FontWeight.Bold)
-              .fontColor(MisakaColors.TEXT)
+              .fontColor(this.themeColors().TEXT)
           }
           .alignItems(HorizontalAlign.Start)
           .layoutWeight(1)
-          Text(this.repo.settings.darkThemeEnabled ? '☀️ 浅色' : '🌙 暗色')
+          Text('主题')
             .fontSize(13)
-            .fontColor(MisakaColors.PRIMARY)
-            .backgroundColor(MisakaColors.PRIMARY_SOFT)
+            .fontColor(this.themeColors().PRIMARY)
+            .backgroundColor(this.themeColors().PRIMARY_SOFT)
             .borderRadius(18)
             .padding({ left: 14, right: 14, top: 8, bottom: 8 })
-            .onClick((): void => {
-              this.toggleDarkTheme();
-            })
+            .bindMenu(this.themeMenu)
         }
         .width('100%')
 
@@ -773,10 +785,10 @@ struct Index {
             Text('我是Misaka')
               .fontSize(18)
               .fontWeight(FontWeight.Bold)
-              .fontColor(MisakaColors.TEXT)
+              .fontColor(this.themeColors().TEXT)
             Text('欢迎关注，喜欢的话请给我⭐️⭐️')
               .fontSize(12)
-              .fontColor(MisakaColors.TEXT_SUB)
+              .fontColor(this.themeColors().TEXT_SUB)
           }
           .alignItems(HorizontalAlign.Start)
           .layoutWeight(1)
@@ -790,7 +802,7 @@ struct Index {
         }
         .width('100%')
         .padding(16)
-        .backgroundColor(MisakaColors.PRIMARY_SOFT)
+        .backgroundColor(this.themeColors().PRIMARY_SOFT)
         .borderRadius(18)
         .alignItems(VerticalAlign.Center)
 
@@ -811,7 +823,7 @@ struct Index {
             router.pushUrl({ url: 'pages/AboutPage' });
           })
         }
-        .backgroundColor(MisakaColors.CARD)
+        .backgroundColor(this.themeColors().CARD)
         .borderRadius(12)
         .padding(4)
         .width('100%')
@@ -840,16 +852,16 @@ struct Index {
       Column({ space: 2 }) {
         Text(title)
           .fontSize(15)
-          .fontColor(MisakaColors.TEXT)
+          .fontColor(this.themeColors().TEXT)
         Text(desc)
           .fontSize(12)
-          .fontColor(MisakaColors.TEXT_SUB)
+          .fontColor(this.themeColors().TEXT_SUB)
       }
       .alignItems(HorizontalAlign.Start)
       .layoutWeight(1)
       Text('›')
         .fontSize(18)
-        .fontColor(MisakaColors.TEXT_SUB)
+        .fontColor(this.themeColors().TEXT_SUB)
     }
     .width('100%')
     .padding(12)
@@ -869,7 +881,7 @@ struct Index {
       this.prefToggle('自动下一题', '答对后自动进入下一题', 'practiceAutoNextEnabled', KEY_PRACTICE_AUTO_NEXT_ENABLED);
       this.prefToggle('批量自动下一题', '批量模式选完单选/判断自动跳下一题', 'practiceBatchAutoNextEnabled', KEY_PRACTICE_BATCH_AUTO_NEXT_ENABLED);
     }
-    .backgroundColor(MisakaColors.CARD)
+    .backgroundColor(this.themeColors().CARD)
     .borderRadius(12)
     .padding(8)
     .width('100%')
@@ -939,18 +951,18 @@ struct Index {
             .fontWeight(FontWeight.Medium)
           Text('C1 驾照科目一模拟题库（393 题），来自 Web 端默认题库。')
             .fontSize(12)
-            .fontColor(MisakaColors.TEXT_SUB)
+            .fontColor(this.themeColors().TEXT_SUB)
           PillButton({ label: this.hasC1() ? '再次导入 C1 题库' : '导入内置 C1 题库', primary: !this.hasC1(), isEnabled: true, onTap: (): void => {
             this.importC1();
           }, fixedWidth: 360 })
           if (this.c1Status.length > 0) {
             Text(this.c1Status)
               .fontSize(12)
-              .fontColor(MisakaColors.TEXT_SUB)
+              .fontColor(this.themeColors().TEXT_SUB)
           }
         }
         .padding(14)
-        .backgroundColor(MisakaColors.CARD)
+        .backgroundColor(this.themeColors().CARD)
         .borderRadius(14)
         .width('100%')
 
@@ -1021,7 +1033,7 @@ struct Index {
     }
     .width('100%')
     .height('100%')
-    .backgroundColor(MisakaColors.BG)
+    .backgroundColor(this.themeColors().BG)
     .alignContent(Alignment.Bottom)
     .padding({ bottom: 60 })
     .opacity(this.splashOpacity)
@@ -1043,7 +1055,7 @@ struct Index {
         }
         .width('100%')
         .height('100%')
-        .backgroundColor(MisakaColors.BG)
+        .backgroundColor(this.themeColors().BG)
       } else {
         Column() {
           Column() {
@@ -1061,11 +1073,11 @@ struct Index {
           }
           .width('100%')
           .height(56)
-          .backgroundColor(MisakaColors.CARD)
+          .backgroundColor(this.themeColors().CARD)
         }
         .width('100%')
         .height('100%')
-        .backgroundColor(MisakaColors.BG)
+        .backgroundColor(this.themeColors().BG)
       }
 
       if (this.splashVisible) {
@@ -1087,7 +1099,7 @@ struct Index {
     }
     .width(88)
     .height('100%')
-    .backgroundColor(MisakaColors.CARD)
+    .backgroundColor(this.themeColors().CARD)
     .padding({ top: 16, bottom: 16 })
     .justifyContent(FlexAlign.Start)
   }
@@ -1104,7 +1116,7 @@ struct Index {
     .width('100%')
     .padding({ top: 10, bottom: 10 })
     .borderRadius(14)
-    .backgroundColor(this.currentTab === index ? MisakaColors.PRIMARY_SOFT : Color.Transparent)
+    .backgroundColor(this.currentTab === index ? this.themeColors().PRIMARY_SOFT : Color.Transparent)
     .onClick((): void => {
       this.currentTab = index;
       this.bump();
@@ -1117,7 +1129,7 @@ struct Index {
       Text(label)
         .fontSize(14)
         .fontWeight(this.currentTab === index ? FontWeight.Medium : FontWeight.Normal)
-        .fontColor(this.currentTab === index ? MisakaColors.PRIMARY : MisakaColors.TEXT_SUB)
+        .fontColor(this.currentTab === index ? this.themeColors().PRIMARY : this.themeColors().TEXT_SUB)
     }
     .justifyContent(FlexAlign.Center)
     .layoutWeight(1)

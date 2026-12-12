@@ -19,6 +19,30 @@ const sinkNoop = (_name, _bytes) => null;
 let sinkWrites = [];
 const sinkFake = (name, bytes) => { sinkWrites.push({ name, bytes }); return `/fake_assets/${name}`; };
 
+{
+  const oldQuestion = new Question('judge-1', QuestionType.JUDGE, '旧判断题');
+  oldQuestion.options = [new Option('A', '正确'), new Option('B', '错误')];
+  oldQuestion.answer = ['正确'];
+  const currentQuestion = new Question(oldQuestion.id, QuestionType.JUDGE, oldQuestion.question);
+  currentQuestion.options = oldQuestion.options;
+  currentQuestion.answer = ['错误'];
+  const bank = new QuizBank('judge-bank', '判断题库');
+  bank.questions = [currentQuestion];
+  const wrong = new WrongQuestionEntry(bank.id, bank.name, oldQuestion, ['A'], '练习', NOW);
+  const record = new StudyRecord('judge-record', bank.name, '练习', '顺序练习', 1, 0, NOW);
+  record.bankId = bank.id;
+  record.questionResults = [new StudyQuestionResult(oldQuestion, ['A'], false, '正确')];
+  const backup = buildBackupJson(BACKUP_KIND_FULL, [bank], bank.id, [wrong], [], [record],
+    true, true, true, () => null, NOW);
+  const repaired = importBackupText(JSON.stringify(backup), [], emptyAssets, sinkNoop, randomId, NOW);
+  assert.equal(repaired.ok, true);
+  assert.equal(repaired.wrongBook.length, 0);
+  assert.equal(repaired.records[0].correct, 1);
+  assert.equal(repaired.records[0].questionResults[0].correct, true);
+  assert.deepEqual(repaired.records[0].questionResults[0].question.answer, ['正确'], '复盘保留旧题目答案');
+  assert.deepEqual(repaired.banks[0].questions[0].answer, ['错误'], '题库保留当前答案');
+}
+
 // ---------- 造数据 ----------
 function q(id, stem, answer, extra) {
   const question = new Question(id, QuestionType.SINGLE, stem);

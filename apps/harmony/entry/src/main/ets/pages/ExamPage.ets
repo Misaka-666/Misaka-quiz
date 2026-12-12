@@ -8,6 +8,7 @@ import { Question, QuestionType, QuestionImage } from '../domain/Models';
 import { hasStructuredAnswers } from '../importer/model/MultiBlankSupport';
 import { ExamSessionCore } from '../state/ExamSessionCore';
 import { PracticeDisplayOption } from '../state/OptionShuffle';
+import { handleQuestionPageKey } from './common/QuestionPageKeys';
 import {
   MisakaColors, TypeBadge, PillButton, ChoiceCard, formatClockSeconds
 } from './common/QuizWidgets';
@@ -15,6 +16,12 @@ import {
 @Entry
 @Component
 struct ExamPage {
+
+  @StorageProp('quizThemeMode') themeMode: string = 'light';
+
+  private themeColors(): MisakaColors {
+    return MisakaColors.forMode(this.themeMode);
+  }
   private repo: QuizRepository = QuizRepository.getInstance();
   private exam: ExamSessionCore = QuizRepository.getInstance().exam;
   @State tick: number = 0;
@@ -26,6 +33,8 @@ struct ExamPage {
   @State showSheet: boolean = false;
   @State isWide: boolean = false;
   private timerId: number = -1;
+  private pageVisible: boolean = false;
+  private examDialogOpen: boolean = false;
   // 阔折叠双栏断点监听（对齐 PracticePage/Index 已验证模式）：考试中折叠/展开实时切换单双栏
   private wideListener: mediaquery.MediaQueryListener | null = null;
 
@@ -69,6 +78,27 @@ struct ExamPage {
     this.bump();
   }
 
+  private turnQuestion(forward: boolean): void {
+    if (this.exam.finished || this.exam.currentQuestion() === null ||
+      (forward ? this.exam.index >= this.exam.questions.length - 1 : this.exam.index <= 0)) {
+      return;
+    }
+    if (forward) {
+      this.exam.nextQuestion();
+    } else {
+      this.exam.previousQuestion();
+    }
+    this.syncTextMirrors();
+    this.bump();
+  }
+
+  private onPageKey(event: KeyEvent): boolean {
+    if (!this.pageVisible || this.exam.finished || this.showSheet || this.examDialogOpen) {
+      return false;
+    }
+    return handleQuestionPageKey(event, (forward: boolean): void => { this.turnQuestion(forward); });
+  }
+
   private submitExam(autoSubmitted: boolean): void {
     if (this.exam.finished) {
       return;
@@ -83,6 +113,8 @@ struct ExamPage {
     if (unanswered > 0) {
       ui.showAlertDialog({
         message: `还有 ${unanswered} 题未作答，确定交卷吗？`,
+        onWillAppear: (): void => { this.examDialogOpen = true; },
+        onDidDisappear: (): void => { this.examDialogOpen = false; },
         primaryButton: {
           value: '交卷',
           action: (): void => {
@@ -135,6 +167,14 @@ struct ExamPage {
     }
   }
 
+  onPageShow(): void {
+    this.pageVisible = true;
+  }
+
+  onPageHide(): void {
+    this.pageVisible = false;
+  }
+
   @Builder
   questionPane() {
     Scroll() {
@@ -143,7 +183,7 @@ struct ExamPage {
           TypeBadge({ type: this.exam.currentQuestion()?.type ?? QuestionType.SINGLE })
           Text(`第 ${this.exam.index + 1}/${this.exam.questions.length} 题`)
             .fontSize(14)
-            .fontColor(MisakaColors.TEXT_SUB)
+            .fontColor(this.themeColors().TEXT_SUB)
         }
         .width('100%')
         ForEach(this.exam.questions, (question: Question, index: number) => {
@@ -159,11 +199,14 @@ struct ExamPage {
                   .height(220)
                   .objectFit(ImageFit.Contain)
                   .borderRadius(10)
-                  .backgroundColor(MisakaColors.MUTED)
+                  .backgroundColor(this.themeColors().MUTED)
               }, (image: QuestionImage): string => image.id)
               this.answerArea(question);
             }
             .width('100%')
+            .padding(this.themeColors().PAPER_SURFACE === undefined ? 0 : 14)
+            .backgroundColor(this.themeColors().PAPER_SURFACE ?? Color.Transparent)
+            .borderRadius(14)
           }
         }, (question: Question, index: number): string => `exam-${question.id}-${index}`)
       }
@@ -204,7 +247,7 @@ struct ExamPage {
           Row({ space: 10 }) {
             Text(`第 ${blankIndex + 1} 空`)
               .fontSize(14)
-              .fontColor(MisakaColors.TEXT_SUB)
+              .fontColor(this.themeColors().TEXT_SUB)
               .width(56)
             TextInput({
               text: blankIndex < this.blankAnswers.length ? this.blankAnswers[blankIndex] : '',
@@ -240,9 +283,9 @@ struct ExamPage {
           Text(`${index + 1}`)
             .fontSize(15)
             .fontColor(this.tick >= 0 && this.exam.isAnswered(this.exam.questions[index])
-              ? MisakaColors.ON_BRAND : MisakaColors.TEXT)
+              ? this.themeColors().ON_BRAND : this.themeColors().TEXT)
             .backgroundColor(this.tick >= 0 && this.exam.isAnswered(this.exam.questions[index])
-              ? MisakaColors.PRIMARY : MisakaColors.CARD)
+              ? this.themeColors().PRIMARY : this.themeColors().CARD)
             .borderRadius(10)
             .width('100%')
             .constraintSize({ maxWidth: 40 })
@@ -250,7 +293,7 @@ struct ExamPage {
             .textAlign(TextAlign.Center)
             .border({
               width: this.tick >= 0 && index === this.exam.index ? 2 : 1,
-              color: this.tick >= 0 && index === this.exam.index ? MisakaColors.PRIMARY : MisakaColors.BORDER
+              color: this.tick >= 0 && index === this.exam.index ? this.themeColors().PRIMARY : this.themeColors().BORDER
             })
             .onClick((): void => {
               this.exam.jumpToQuestion(index);
@@ -274,8 +317,12 @@ struct ExamPage {
     }
     .width('100%')
     .height('100%')
-    .backgroundColor(MisakaColors.BG)
+    .backgroundColor(this.themeColors().BG)
+    .focusable(true)
+    .defaultFocus(true)
+    .onKeyPreIme((event: KeyEvent): boolean => this.onPageKey(event))
     .bindSheet($$this.showSheet, this.sheetBuilder(), {
+      backgroundColor: this.themeColors().PAPER_SURFACE,
       height: SheetSize.MEDIUM,
       dragBar: true
     })
@@ -290,6 +337,8 @@ struct ExamPage {
           const ui = this.getUIContext();
           ui.showAlertDialog({
             message: '放弃本次考试？已答内容不会保存。',
+            onWillAppear: (): void => { this.examDialogOpen = true; },
+            onDidDisappear: (): void => { this.examDialogOpen = false; },
             primaryButton: {
               value: '放弃考试',
               action: (): void => {
@@ -313,18 +362,18 @@ struct ExamPage {
           total: Math.max(1, this.exam.questions.length),
           type: ProgressType.Linear
         })
-          .color(MisakaColors.PRIMARY)
+          .color(this.themeColors().PRIMARY)
           .height(4)
       }
       .layoutWeight(1)
       Text(this.clockTick >= 0 ? formatClockSeconds(this.exam.remainingSeconds) : '')
         .fontSize(18)
         .fontWeight(FontWeight.Bold)
-        .fontColor(this.clockTick >= 0 && this.exam.remainingSeconds <= 60 ? MisakaColors.RED : MisakaColors.TEXT)
+        .fontColor(this.clockTick >= 0 && this.exam.remainingSeconds <= 60 ? this.themeColors().RED : this.themeColors().TEXT)
       if (!this.isWide) {
         Text('☰ 答题卡')
           .fontSize(14)
-          .fontColor(MisakaColors.PRIMARY)
+          .fontColor(this.themeColors().PRIMARY)
           .onClick((): void => {
             this.showSheet = true;
           })
@@ -348,7 +397,7 @@ struct ExamPage {
         .scrollBar(BarState.Off)
         .width(300)
         .height('100%')
-        .backgroundColor(MisakaColors.BG)
+        .backgroundColor(this.themeColors().BG)
         Divider()
           .vertical(true)
         Column() {
@@ -382,16 +431,12 @@ struct ExamPage {
   bottomActions() {
     Row({ space: 10 }) {
       PillButton({ label: '上一题', primary: false, isEnabled: this.exam.index > 0, onTap: (): void => {
-        this.exam.previousQuestion();
-        this.syncTextMirrors();
-        this.bump();
+        this.turnQuestion(false);
       } })
       PillButton({ label: this.exam.index >= this.exam.questions.length - 1 ? '已是最后一题' : '下一题', primary: false, isEnabled: this.exam.index < this.exam.questions.length - 1, onTap: (): void => {
-          this.exam.nextQuestion();
-          this.syncTextMirrors();
-          this.bump();
+          this.turnQuestion(true);
         } })
-      PillButton({ label: '交卷', primary: true, isEnabled: true, onTap: (): void => {
+      PillButton({ label: '交卷', primary: true, emphasize: true, isEnabled: true, onTap: (): void => {
         this.confirmSubmit();
       } })
     }
@@ -410,7 +455,7 @@ struct ExamPage {
       }
       .layoutWeight(1)
       Column() {
-        PillButton({ label: '交卷', primary: true, isEnabled: true, onTap: (): void => {
+        PillButton({ label: '交卷', primary: true, emphasize: true, isEnabled: true, onTap: (): void => {
           this.showSheet = false;
           this.confirmSubmit();
         } })

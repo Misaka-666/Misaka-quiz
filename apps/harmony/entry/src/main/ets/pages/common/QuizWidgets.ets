@@ -3,29 +3,46 @@
  * 故所有含动态文案/配色的组件一律用组件形式）。
  */
 
-// 主题 Token — M7 起为 base/dark 双份 color.json 同名资源，setColorMode 切换后整树重绘自动生效；
-// 暗色取值对齐 Android Tokens.kt（MisakaColors dark 分支），切换入口见 AppSettings.applyAppColorMode
+import { EyeCareColors, ThemeMode } from '../../state/QuizTheme';
+
+// 深浅色使用原资源。护眼色跟随 AppStorage，浅色与护眼互切时也会刷新。
 export class MisakaColors {
-  static get PRIMARY(): ResourceColor { return $r('app.color.misaka_primary'); }
-  static get PRIMARY_SOFT(): ResourceColor { return $r('app.color.misaka_primary_soft'); }
-  static get ON_BRAND(): ResourceColor { return $r('app.color.misaka_on_brand'); }
-  static get ON_BRAND_SUB(): ResourceColor { return $r('app.color.misaka_on_brand_sub'); }
-  static get BG(): ResourceColor { return $r('app.color.misaka_bg'); }
-  static get CARD(): ResourceColor { return $r('app.color.misaka_card'); }
-  static get TEXT(): ResourceColor { return $r('app.color.misaka_text'); }
-  static get TEXT_SUB(): ResourceColor { return $r('app.color.misaka_text_sub'); }
-  static get TEXT_TERTIARY(): ResourceColor { return $r('app.color.misaka_text_tertiary'); }
-  static get TEXT_DISABLED(): ResourceColor { return $r('app.color.misaka_text_disabled'); }
-  static get MUTED(): ResourceColor { return $r('app.color.misaka_muted'); }
-  static get BORDER(): ResourceColor { return $r('app.color.misaka_border'); }
-  static get GREEN(): ResourceColor { return $r('app.color.misaka_green'); }
-  static get GREEN_SOFT(): ResourceColor { return $r('app.color.misaka_green_soft'); }
-  static get RED(): ResourceColor { return $r('app.color.misaka_red'); }
-  static get RED_SOFT(): ResourceColor { return $r('app.color.misaka_red_soft'); }
-  static get AMBER(): ResourceColor { return $r('app.color.misaka_amber'); }
-  static get AMBER_SOFT(): ResourceColor { return $r('app.color.misaka_amber_soft'); }
-  static get WARN(): ResourceColor { return $r('app.color.misaka_warn'); }
-  static get ACCENT_PURPLE(): ResourceColor { return $r('app.color.misaka_accent_purple'); }
+  private static system: MisakaColors = new MisakaColors(false);
+  private static eyeCare: MisakaColors = new MisakaColors(true);
+
+  private paper: boolean;
+
+  private constructor(paper: boolean) {
+    this.paper = paper;
+  }
+
+  static forMode(mode: string): MisakaColors {
+    return mode === ThemeMode.EyeCare ? MisakaColors.eyeCare : MisakaColors.system;
+  }
+
+  get PRIMARY(): ResourceColor { return this.paper ? EyeCareColors.PRIMARY : $r('app.color.misaka_primary'); }
+  get PRIMARY_SOFT(): ResourceColor { return this.paper ? EyeCareColors.PRIMARY_SOFT : $r('app.color.misaka_primary_soft'); }
+  get ON_BRAND(): ResourceColor { return this.paper ? EyeCareColors.ON_BRAND : $r('app.color.misaka_on_brand'); }
+  get ON_BRAND_SUB(): ResourceColor { return this.paper ? EyeCareColors.ON_BRAND_SUB : $r('app.color.misaka_on_brand_sub'); }
+  get BG(): ResourceColor { return this.paper ? EyeCareColors.BG : $r('app.color.misaka_bg'); }
+  get CARD(): ResourceColor { return this.paper ? EyeCareColors.CARD : $r('app.color.misaka_card'); }
+  get TEXT(): ResourceColor { return this.paper ? EyeCareColors.TEXT : $r('app.color.misaka_text'); }
+  get TEXT_SUB(): ResourceColor { return this.paper ? EyeCareColors.TEXT_SUB : $r('app.color.misaka_text_sub'); }
+  get TEXT_TERTIARY(): ResourceColor { return this.paper ? EyeCareColors.TEXT_TERTIARY : $r('app.color.misaka_text_tertiary'); }
+  get TEXT_DISABLED(): ResourceColor { return this.paper ? EyeCareColors.TEXT_DISABLED : $r('app.color.misaka_text_disabled'); }
+  get MUTED(): ResourceColor { return this.paper ? EyeCareColors.MUTED : $r('app.color.misaka_muted'); }
+  get BORDER(): ResourceColor { return this.paper ? EyeCareColors.BORDER : $r('app.color.misaka_border'); }
+  get GREEN(): ResourceColor { return this.paper ? EyeCareColors.GREEN : $r('app.color.misaka_green'); }
+  get GREEN_SOFT(): ResourceColor { return this.paper ? EyeCareColors.GREEN_SOFT : $r('app.color.misaka_green_soft'); }
+  get RED(): ResourceColor { return this.paper ? EyeCareColors.RED : $r('app.color.misaka_red'); }
+  get RED_SOFT(): ResourceColor { return this.paper ? EyeCareColors.RED_SOFT : $r('app.color.misaka_red_soft'); }
+  get AMBER(): ResourceColor { return this.paper ? EyeCareColors.AMBER : $r('app.color.misaka_amber'); }
+  get AMBER_SOFT(): ResourceColor { return this.paper ? EyeCareColors.AMBER_SOFT : $r('app.color.misaka_amber_soft'); }
+  get WARN(): ResourceColor { return this.paper ? EyeCareColors.WARN : $r('app.color.misaka_warn'); }
+  get ACCENT_PURPLE(): ResourceColor { return this.paper ? EyeCareColors.ACCENT_PURPLE : $r('app.color.misaka_accent_purple'); }
+  get ACTION(): ResourceColor { return this.paper ? EyeCareColors.ACTION : this.PRIMARY; }
+  get OPTION(): ResourceColor { return this.paper ? EyeCareColors.MUTED : this.CARD; }
+  get PAPER_SURFACE(): ResourceColor | undefined { return this.paper ? EyeCareColors.CARD : undefined; }
 }
 
 export const TYPE_LABELS: Record<string, string> = {
@@ -33,7 +50,7 @@ export const TYPE_LABELS: Record<string, string> = {
 };
 
 /** 应用版本标签（与 AppScope/app.json5 versionName 同步 bump） */
-export const APP_VERSION_LABEL = 'v0.9.27-harmony';
+export const APP_VERSION_LABEL = 'v0.9.35-harmony';
 
 export const TYPE_COMPACT_LABELS: Record<string, string> = {
   'SINGLE': '单选', 'MULTIPLE': '多选', 'JUDGE': '判断', 'BLANK': '填空', 'SHORT': '简答'
@@ -67,12 +84,18 @@ export function formatScoreValue(value: number): string {
 
 @Component
 export struct TypeBadge {
+
+  @StorageProp('quizThemeMode') themeMode: string = 'light';
+
+  private themeColors(): MisakaColors {
+    return MisakaColors.forMode(this.themeMode);
+  }
   @Prop type: string;
   build() {
     Text(typeLabel(this.type))
       .fontSize(11)
-      .fontColor(MisakaColors.PRIMARY)
-      .backgroundColor(MisakaColors.PRIMARY_SOFT)
+      .fontColor(this.themeColors().PRIMARY)
+      .backgroundColor(this.themeColors().PRIMARY_SOFT)
       .borderRadius(6)
       .padding({ left: 8, right: 8, top: 3, bottom: 3 })
   }
@@ -80,22 +103,33 @@ export struct TypeBadge {
 
 @Component
 export struct PillButton {
+
+  @StorageProp('quizThemeMode') themeMode: string = 'light';
+
+  private themeColors(): MisakaColors {
+    return MisakaColors.forMode(this.themeMode);
+  }
   @Prop label: string;
   @Prop primary: boolean;
+  @Prop emphasize: boolean = false;
   @Prop isEnabled: boolean = true;
   @Prop grow: boolean = false;
   @Prop fixedWidth: number = 0;
   onTap: () => void = (): void => {};
+  private primaryTone(): ResourceColor {
+    return this.emphasize ? this.themeColors().ACTION : this.themeColors().PRIMARY;
+  }
+
   build() {
     Text(this.label)
       .fontSize(15)
       .fontWeight(this.primary ? FontWeight.Medium : FontWeight.Normal)
-      .fontColor(!this.isEnabled ? MisakaColors.TEXT_DISABLED : (this.primary ? MisakaColors.ON_BRAND : MisakaColors.TEXT))
-      .backgroundColor(!this.isEnabled ? MisakaColors.MUTED : (this.primary ? MisakaColors.PRIMARY : MisakaColors.CARD))
+      .fontColor(!this.isEnabled ? this.themeColors().TEXT_DISABLED : (this.primary ? this.themeColors().ON_BRAND : this.themeColors().TEXT))
+      .backgroundColor(!this.isEnabled ? this.themeColors().MUTED : (this.primary ? this.primaryTone() : this.themeColors().CARD))
       .borderRadius(22)
       .border({
         width: 1,
-        color: !this.isEnabled ? MisakaColors.BORDER : (this.primary ? MisakaColors.PRIMARY : MisakaColors.BORDER)
+        color: !this.isEnabled ? this.themeColors().BORDER : (this.primary ? this.primaryTone() : this.themeColors().BORDER)
       })
       .height(44)
       .padding({ left: 16, right: 16 })
@@ -115,16 +149,22 @@ export struct PillButton {
 
 @Component
 export struct SmallChip {
+
+  @StorageProp('quizThemeMode') themeMode: string = 'light';
+
+  private themeColors(): MisakaColors {
+    return MisakaColors.forMode(this.themeMode);
+  }
   @Prop label: string;
   @Prop active: boolean;
   onTap: () => void = (): void => {};
   build() {
     Text(this.label)
       .fontSize(13)
-      .fontColor(this.active ? MisakaColors.PRIMARY : MisakaColors.TEXT)
-      .backgroundColor(this.active ? MisakaColors.PRIMARY_SOFT : MisakaColors.CARD)
+      .fontColor(this.active ? this.themeColors().PRIMARY : this.themeColors().TEXT)
+      .backgroundColor(this.active ? this.themeColors().PRIMARY_SOFT : this.themeColors().CARD)
       .borderRadius(18)
-      .border({ width: 1, color: this.active ? MisakaColors.PRIMARY : MisakaColors.BORDER })
+      .border({ width: 1, color: this.active ? this.themeColors().PRIMARY : this.themeColors().BORDER })
       .padding({ left: 14, right: 14, top: 8, bottom: 8 })
       .maxLines(1)
       .margin(4)
@@ -137,6 +177,12 @@ export struct SmallChip {
 /** 只读状态标签（对齐 Android StatusChip） */
 @Component
 export struct StatusChip {
+
+  @StorageProp('quizThemeMode') themeMode: string = 'light';
+
+  private themeColors(): MisakaColors {
+    return MisakaColors.forMode(this.themeMode);
+  }
   @Prop label: string;
   @Prop tone: string = 'neutral'; // neutral / primary / green / red
   build() {
@@ -151,33 +197,39 @@ export struct StatusChip {
 
   private toneColor(): ResourceColor {
     if (this.tone === 'primary') {
-      return MisakaColors.PRIMARY;
+      return this.themeColors().PRIMARY;
     }
     if (this.tone === 'green') {
-      return MisakaColors.GREEN;
+      return this.themeColors().GREEN;
     }
     if (this.tone === 'red') {
-      return MisakaColors.RED;
+      return this.themeColors().RED;
     }
-    return MisakaColors.TEXT_SUB;
+    return this.themeColors().TEXT_SUB;
   }
 
   private toneBg(): ResourceColor {
     if (this.tone === 'primary') {
-      return MisakaColors.PRIMARY_SOFT;
+      return this.themeColors().PRIMARY_SOFT;
     }
     if (this.tone === 'green') {
-      return MisakaColors.GREEN_SOFT;
+      return this.themeColors().GREEN_SOFT;
     }
     if (this.tone === 'red') {
-      return MisakaColors.RED_SOFT;
+      return this.themeColors().RED_SOFT;
     }
-    return MisakaColors.MUTED;
+    return this.themeColors().MUTED;
   }
 }
 
 @Component
 export struct ChoiceCard {
+
+  @StorageProp('quizThemeMode') themeMode: string = 'light';
+
+  private themeColors(): MisakaColors {
+    return MisakaColors.forMode(this.themeMode);
+  }
   @Prop label: string;
   @Prop text: string;
   @Prop selected: boolean;
@@ -189,57 +241,57 @@ export struct ChoiceCard {
 
   private bgTone(): ResourceColor {
     if (this.state === 'correct') {
-      return MisakaColors.GREEN_SOFT;
+      return this.themeColors().GREEN_SOFT;
     }
     if (this.state === 'wrong') {
-      return MisakaColors.RED_SOFT;
+      return this.themeColors().RED_SOFT;
     }
     if (this.state === 'missed') {
-      return MisakaColors.AMBER_SOFT;
+      return this.themeColors().AMBER_SOFT;
     }
     if (this.selected) {
-      return MisakaColors.PRIMARY_SOFT;
+      return this.themeColors().PRIMARY_SOFT;
     }
-    return MisakaColors.CARD;
+    return this.themeColors().OPTION;
   }
 
   private borderTone(): ResourceColor {
     if (this.state === 'correct') {
-      return MisakaColors.GREEN;
+      return this.themeColors().GREEN;
     }
     if (this.state === 'wrong') {
-      return MisakaColors.RED;
+      return this.themeColors().RED;
     }
     if (this.state === 'missed') {
-      return MisakaColors.AMBER;
+      return this.themeColors().AMBER;
     }
     if (this.selected) {
-      return MisakaColors.PRIMARY;
+      return this.themeColors().PRIMARY;
     }
-    return MisakaColors.BORDER;
+    return this.themeColors().BORDER;
   }
 
   private labelBgTone(): ResourceColor {
     if (this.state === 'correct') {
-      return MisakaColors.GREEN;
+      return this.themeColors().GREEN;
     }
     if (this.state === 'wrong') {
-      return MisakaColors.RED;
+      return this.themeColors().RED;
     }
     if (this.state === 'missed') {
-      return MisakaColors.AMBER;
+      return this.themeColors().AMBER;
     }
     if (this.selected) {
-      return MisakaColors.PRIMARY;
+      return this.themeColors().PRIMARY;
     }
-    return MisakaColors.MUTED;
+    return this.themeColors().MUTED;
   }
 
   private labelFgTone(): ResourceColor {
     if (this.state === 'correct' || this.state === 'wrong' || this.state === 'missed' || this.selected) {
-      return MisakaColors.ON_BRAND;
+      return this.themeColors().ON_BRAND;
     }
-    return MisakaColors.TEXT;
+    return this.themeColors().TEXT;
   }
 
   build() {
@@ -257,7 +309,7 @@ export struct ChoiceCard {
         Text(this.text.length > 0 ? this.text : '（空）')
           .fontSize(this.fontSize)
           .lineHeight(this.lineHeight)
-          .fontColor(MisakaColors.TEXT)
+          .fontColor(this.themeColors().TEXT)
           .width('100%')
         OptionAnalysisText({ reason: this.optionAnalysis })
       }
@@ -276,6 +328,12 @@ export struct ChoiceCard {
 
 @Component
 export struct OptionAnalysisText {
+
+  @StorageProp('quizThemeMode') themeMode: string = 'light';
+
+  private themeColors(): MisakaColors {
+    return MisakaColors.forMode(this.themeMode);
+  }
   @Prop reason: string = '';
 
   build() {
@@ -283,7 +341,7 @@ export struct OptionAnalysisText {
       Text(this.reason)
         .fontSize(13)
         .lineHeight(20)
-        .fontColor(MisakaColors.TEXT_SUB)
+        .fontColor(this.themeColors().TEXT_SUB)
         .width('100%')
     }
   }
@@ -291,6 +349,12 @@ export struct OptionAnalysisText {
 
 @Component
 export struct SettingToggleRow {
+
+  @StorageProp('quizThemeMode') themeMode: string = 'light';
+
+  private themeColors(): MisakaColors {
+    return MisakaColors.forMode(this.themeMode);
+  }
   @Prop title: string;
   @Prop subtitle: string;
   @Prop value: boolean;
@@ -301,18 +365,18 @@ export struct SettingToggleRow {
         Text(this.title)
           .fontSize(15)
           .fontWeight(FontWeight.Medium)
-          .fontColor(MisakaColors.TEXT)
+          .fontColor(this.themeColors().TEXT)
         Text(this.subtitle)
           .fontSize(12)
-          .fontColor(MisakaColors.TEXT_SUB)
+          .fontColor(this.themeColors().TEXT_SUB)
           .maxLines(2)
       }
       .alignItems(HorizontalAlign.Start)
       .layoutWeight(1)
       Text(this.value ? '已开启' : '已关闭')
         .fontSize(13)
-        .fontColor(this.value ? MisakaColors.PRIMARY : MisakaColors.TEXT_SUB)
-        .backgroundColor(this.value ? MisakaColors.PRIMARY_SOFT : MisakaColors.MUTED)
+        .fontColor(this.value ? this.themeColors().PRIMARY : this.themeColors().TEXT_SUB)
+        .backgroundColor(this.value ? this.themeColors().PRIMARY_SOFT : this.themeColors().MUTED)
         .borderRadius(16)
         .padding({ left: 14, right: 14, top: 7, bottom: 7 })
         .onClick((): void => {
@@ -325,6 +389,12 @@ export struct SettingToggleRow {
 
 @Component
 export struct AnswerResultBlock {
+
+  @StorageProp('quizThemeMode') themeMode: string = 'light';
+
+  private themeColors(): MisakaColors {
+    return MisakaColors.forMode(this.themeMode);
+  }
   @Prop correct: boolean = false;
   @Prop showVerdict: boolean = true;
   @Prop title: string;
@@ -335,8 +405,8 @@ export struct AnswerResultBlock {
       Text(this.correct ? '回答正确' : '回答错误')
         .fontSize(14)
         .fontWeight(FontWeight.Bold)
-        .fontColor(this.correct ? MisakaColors.GREEN : MisakaColors.RED)
-        .backgroundColor(this.correct ? MisakaColors.GREEN_SOFT : MisakaColors.RED_SOFT)
+        .fontColor(this.correct ? this.themeColors().GREEN : this.themeColors().RED)
+        .backgroundColor(this.correct ? this.themeColors().GREEN_SOFT : this.themeColors().RED_SOFT)
         .borderRadius(14)
         .padding({ left: 14, right: 14, top: 6, bottom: 6 })
         .alignSelf(ItemAlign.Start)
@@ -345,13 +415,13 @@ export struct AnswerResultBlock {
         Text(this.title)
           .fontSize(14)
           .fontWeight(FontWeight.Medium)
-          .fontColor(MisakaColors.TEXT)
+          .fontColor(this.themeColors().TEXT)
       }
       if (this.body.length > 0) {
         Text(this.body)
           .fontSize(14)
           .lineHeight(22)
-          .fontColor(MisakaColors.TEXT)
+          .fontColor(this.themeColors().TEXT)
           .width('100%')
           .textAlign(TextAlign.Start)
       }
@@ -362,13 +432,19 @@ export struct AnswerResultBlock {
 
 @Component
 export struct InfoNotice {
+
+  @StorageProp('quizThemeMode') themeMode: string = 'light';
+
+  private themeColors(): MisakaColors {
+    return MisakaColors.forMode(this.themeMode);
+  }
   @Prop text: string;
   @Prop warning: boolean;
   build() {
     Text(this.text)
       .fontSize(13)
-      .fontColor(this.warning ? MisakaColors.AMBER : MisakaColors.TEXT_SUB)
-      .backgroundColor(this.warning ? MisakaColors.AMBER_SOFT : MisakaColors.MUTED)
+      .fontColor(this.warning ? this.themeColors().AMBER : this.themeColors().TEXT_SUB)
+      .backgroundColor(this.warning ? this.themeColors().AMBER_SOFT : this.themeColors().MUTED)
       .borderRadius(10)
       .padding(12)
       .width('100%')
@@ -377,14 +453,20 @@ export struct InfoNotice {
 
 @Component
 export struct AiReasoningLine {
+
+  @StorageProp('quizThemeMode') themeMode: string = 'light';
+
+  private themeColors(): MisakaColors {
+    return MisakaColors.forMode(this.themeMode);
+  }
   @Prop reasoning: string;
   @Prop waitingText: string;
 
   build() {
     Text(this.reasoning.trimEnd() || this.waitingText)
       .fontSize(13)
-      .fontColor(MisakaColors.TEXT_SUB)
-      .backgroundColor(MisakaColors.MUTED)
+      .fontColor(this.themeColors().TEXT_SUB)
+      .backgroundColor(this.themeColors().MUTED)
       .borderRadius(10)
       .padding(12)
       .maxLines(1)

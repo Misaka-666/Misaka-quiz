@@ -18,6 +18,7 @@ import {
   sanitizeQuestion as sanitizeMultiBlankQuestion, cloneQuestion, hasStructuredAnswers, expectedAnswerText
 } from '../importer/model/MultiBlankSupport';
 import { isWrongEntryMastered } from './WrongBookOps';
+import { repairJudgeRecord, repairJudgeWrongEntry } from './JudgeResultRepair';
 
 export const BACKUP_KIND_FULL = 'misaka_quiz_full_backup';
 export const BACKUP_KIND_SELECTED = 'misaka_quiz_selected_banks';
@@ -1243,7 +1244,7 @@ export function importBackupText(
   const importedWrongBook = parseNativeArray(canonicalStateRoot, 'wrongBook', parseWrongEntry);
   for (const entry of importedWrongBook) {
     const mappedBankId = idMap.get(entry.bankId);
-    if (mappedBankId === undefined) {
+    if (mappedBankId === undefined || repairJudgeWrongEntry(entry)) {
       continue;
     }
     const mappedBank = importedBankById.get(mappedBankId);
@@ -1261,6 +1262,10 @@ export function importBackupText(
     }
     if (mappedQuestion === null) {
       mappedQuestion = normalizeImportedQuestionAssets(entry.question, zipAssets, writeAsset, now);
+    } else if (entry.question.type === QuestionType.JUDGE) {
+      const questionId = mappedQuestion.id;
+      mappedQuestion = normalizeImportedQuestionAssets(entry.question, zipAssets, writeAsset, now);
+      mappedQuestion.id = questionId;
     }
     const mapped = new WrongQuestionEntry(mappedBankId, mappedBankName, mappedQuestion, entry.lastAnswer, entry.source, entry.timestamp);
     mapped.wrongCount = entry.wrongCount;
@@ -1268,6 +1273,7 @@ export function importBackupText(
     mapped.reviewRightCount = entry.reviewRightCount;
     mapped.streakCorrectCount = entry.streakCorrectCount;
     mapped.lastWrongAt = entry.lastWrongAt;
+    mapped.lastWrongJudgeRepaired = entry.lastWrongJudgeRepaired;
     mapped.lastCorrectAt = entry.lastCorrectAt;
     mapped.status = entry.status;
     mapped.lastReviewedAt = entry.lastReviewedAt;
@@ -1304,6 +1310,7 @@ export function importBackupText(
 
   const importedRecords = parseNativeArray(canonicalStateRoot, 'studyRecords', parseStudyRecord);
   for (const record of importedRecords) {
+    repairJudgeRecord(record);
     const mappedBankId = record.bankId !== null ? (idMap.get(record.bankId) ?? record.bankId) : null;
     const mappedBank = mappedBankId !== null ? importedBankById.get(mappedBankId) : undefined;
     const mappedBankName = mappedBank !== undefined ? mappedBank.name : record.bankName;
@@ -1336,6 +1343,10 @@ export function importBackupText(
       }
       if (mappedQuestion === null) {
         mappedQuestion = normalizeImportedQuestionAssets(result.question, zipAssets, writeAsset, now);
+      } else if (result.question.type === QuestionType.JUDGE) {
+        const questionId = mappedQuestion.id;
+        mappedQuestion = normalizeImportedQuestionAssets(result.question, zipAssets, writeAsset, now);
+        mappedQuestion.id = questionId;
       }
       const mappedResult = new StudyQuestionResult(mappedQuestion, result.userAnswer, result.correct, result.answerText);
       mappedResult.userBlankAnswers = result.userBlankAnswers;

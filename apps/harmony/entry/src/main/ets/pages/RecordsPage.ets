@@ -29,6 +29,12 @@ function meaningfulTitle(record: StudyRecord): string {
 @Entry
 @Component
 struct RecordsPage {
+
+  @StorageProp('quizThemeMode') themeMode: string = 'light';
+
+  private themeColors(): MisakaColors {
+    return MisakaColors.forMode(this.themeMode);
+  }
   private repo: QuizRepository = QuizRepository.getInstance();
   @State tick: number = 0;
 
@@ -82,7 +88,7 @@ struct RecordsPage {
         // 引用 tick 使仓库计数变更（删除记录）时随 parity 重建一起刷新
         Text(this.tick >= 0 ? `共 ${this.repo.studyRecords.length} 条` : '')
           .fontSize(13)
-          .fontColor(MisakaColors.TEXT_SUB)
+          .fontColor(this.themeColors().TEXT_SUB)
       }
       .width('100%')
       .padding(16)
@@ -105,7 +111,7 @@ struct RecordsPage {
     }
     .width('100%')
     .height('100%')
-    .backgroundColor(MisakaColors.BG)
+    .backgroundColor(this.themeColors().BG)
   }
 
   @Builder
@@ -118,7 +124,7 @@ struct RecordsPage {
             .fontWeight(FontWeight.Medium)
           Text('完成练习或考试后，记录会自动出现在这里。')
             .fontSize(13)
-            .fontColor(MisakaColors.TEXT_SUB)
+            .fontColor(this.themeColors().TEXT_SUB)
           Row() {
             PillButton({ label: '返回首页', primary: false, isEnabled: true, grow: false, onTap: (): void => {
               router.back();
@@ -127,7 +133,7 @@ struct RecordsPage {
           .width('100%')
         }
         .padding(24)
-        .backgroundColor(MisakaColors.CARD)
+        .backgroundColor(this.themeColors().CARD)
         .borderRadius(14)
         .width('100%')
       } else {
@@ -156,10 +162,10 @@ struct RecordsPage {
         Column({ space: 0 }) {
           Text(formatShortTimestamp(record.timestamp))
             .fontSize(12)
-            .fontColor(MisakaColors.TEXT_SUB)
+            .fontColor(this.themeColors().TEXT_SUB)
           Text('删除')
             .fontSize(12)
-            .fontColor(MisakaColors.TEXT_SUB)
+            .fontColor(this.themeColors().TEXT_SUB)
             .padding({ top: 4, bottom: 2, left: 6, right: 6 })
             .onClick((): void => {
               this.confirmDelete(record);
@@ -180,13 +186,13 @@ struct RecordsPage {
 
       Text(`${record.total} 题 · 对 ${record.correct} · 错 ${Math.max(0, record.total - record.correct)}`)
         .fontSize(13)
-        .fontColor(MisakaColors.TEXT_SUB)
+        .fontColor(this.themeColors().TEXT_SUB)
         .width('100%')
 
       Row({ space: 8 }) {
         Text(this.footerText(record))
           .fontSize(12)
-          .fontColor(MisakaColors.TEXT_SUB)
+          .fontColor(this.themeColors().TEXT_SUB)
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
           .layoutWeight(1)
@@ -194,18 +200,18 @@ struct RecordsPage {
           Text(`${formatScoreValue(record.earnedScore)} / ${formatScoreValue(record.totalScore)} 分`)
             .fontSize(13)
             .fontWeight(FontWeight.Bold)
-            .fontColor(MisakaColors.PRIMARY)
+            .fontColor(this.themeColors().PRIMARY)
         } else {
           Text(`正确率 ${this.accuracyOf(record)}%`)
             .fontSize(13)
             .fontWeight(FontWeight.Bold)
-            .fontColor(MisakaColors.PRIMARY)
+            .fontColor(this.themeColors().PRIMARY)
         }
       }
       .width('100%')
     }
     .padding(12)
-    .backgroundColor(MisakaColors.CARD)
+    .backgroundColor(this.themeColors().CARD)
     .borderRadius(14)
     .width('100%')
     .onClick((): void => {

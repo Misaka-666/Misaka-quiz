@@ -4,6 +4,7 @@
  */
 import { Question, QuestionType, StudyQuestionResult, Option } from '../domain/Models';
 import { hasStructuredAnswers, padUserAnswers, expectedAnswerText } from '../importer/model/MultiBlankSupport';
+import { resolveJudgeOption } from '../importer/model/JudgeAnswer';
 
 export class QuestionCheckResult {
   question: Question;
@@ -34,7 +35,7 @@ export function isAutoScoredQuestionType(type: string): boolean {
 }
 
 /**
- * 快速编辑答案解析 — 1:1 移植自 Android PracticeScreen.parseQuickEditAnswer。
+ * 快速编辑答案解析。判断题按实际选项匹配。
  * 整串 对/正确/是/TRUE/T/√→A、错/错误/否/FALSE/F/×/X→B；多字母全大写 token 拆单键；
  * 只保留合法选项键并去重。BLANK/SHORT 原样整串保留。
  */
@@ -43,7 +44,11 @@ export function parseQuickEditAnswer(raw: string, type: string, options: Option[
   if (trimmed.length === 0) {
     return [];
   }
-  if (type !== QuestionType.SINGLE && type !== QuestionType.MULTIPLE && type !== QuestionType.JUDGE) {
+  if (type === QuestionType.JUDGE) {
+    const option = resolveJudgeOption([trimmed], options);
+    return option === null ? [] : [option.key];
+  }
+  if (type !== QuestionType.SINGLE && type !== QuestionType.MULTIPLE) {
     return [trimmed];
   }
   const upper = trimmed.toUpperCase();
@@ -166,7 +171,11 @@ export function evaluateQuestion(question: Question, userAnswer: string[]): Ques
     ? expectedAnswerText(question.blankAnswers)
     : (question.answer.join(' / ').length > 0 ? question.answer.join(' / ') : '未识别答案');
   let correct = false;
-  if (question.type === QuestionType.SINGLE || question.type === QuestionType.MULTIPLE || question.type === QuestionType.JUDGE) {
+  if (question.type === QuestionType.JUDGE) {
+    const expected = resolveJudgeOption(question.answer, question.options);
+    const selected = resolveJudgeOption(normalizedUserAnswer, question.options);
+    correct = expected !== null && selected !== null && expected.key === selected.key;
+  } else if (question.type === QuestionType.SINGLE || question.type === QuestionType.MULTIPLE) {
     correct = normalizedUserAnswer.length > 0 && arraysEqualSorted(normalizedUserAnswer, question.answer);
   } else if (question.type === QuestionType.BLANK) {
     if (structuredBlank) {

@@ -27,6 +27,12 @@ class FavGroupInfo {
 @Entry
 @Component
 struct FavoritePage {
+
+  @StorageProp('quizThemeMode') themeMode: string = 'light';
+
+  private themeColors(): MisakaColors {
+    return MisakaColors.forMode(this.themeMode);
+  }
   private repo: QuizRepository = QuizRepository.getInstance();
   @State tick: number = 0;
   @State favGroupFilter: string | null = null;
@@ -146,7 +152,7 @@ struct FavoritePage {
         // 引用 tick 使仓库计数变更（取消收藏）时随 parity 重建一起刷新
         Text(this.tick >= 0 ? `共 ${this.repo.favoriteQuestions.length} 题` : '')
           .fontSize(13)
-          .fontColor(MisakaColors.TEXT_SUB)
+          .fontColor(this.themeColors().TEXT_SUB)
       }
       .width('100%')
       .padding(16)
@@ -170,8 +176,9 @@ struct FavoritePage {
     }
     .width('100%')
     .height('100%')
-    .backgroundColor(MisakaColors.BG)
+    .backgroundColor(this.themeColors().BG)
     .bindSheet($$this.showGroupSheet, this.groupSheet(), {
+      backgroundColor: this.themeColors().PAPER_SURFACE,
       height: SheetSize.FIT_CONTENT,
       dragBar: true
     })
@@ -187,7 +194,7 @@ struct FavoritePage {
             .fontWeight(FontWeight.Medium)
           Text('练习时点击题目右上角星标即可收藏。')
             .fontSize(13)
-            .fontColor(MisakaColors.TEXT_SUB)
+            .fontColor(this.themeColors().TEXT_SUB)
           Row() {
             PillButton({ label: '返回首页', primary: false, isEnabled: true, grow: false, onTap: (): void => {
               router.back();
@@ -196,7 +203,7 @@ struct FavoritePage {
           .width('100%')
         }
         .padding(24)
-        .backgroundColor(MisakaColors.CARD)
+        .backgroundColor(this.themeColors().CARD)
         .borderRadius(14)
         .width('100%')
       } else {
@@ -248,14 +255,14 @@ struct FavoritePage {
           .width('100%')
         }
         .padding(16)
-        .backgroundColor(MisakaColors.CARD)
+        .backgroundColor(this.themeColors().CARD)
         .borderRadius(14)
         .width('100%')
 
         if (this.filtered().length === 0) {
           Text('没有符合筛选的收藏题')
             .fontSize(13)
-            .fontColor(MisakaColors.TEXT_SUB)
+            .fontColor(this.themeColors().TEXT_SUB)
             .padding(12)
         } else {
           ForEach(this.filtered(), (entry: FavoriteQuestionEntry) => {
@@ -280,7 +287,7 @@ struct FavoritePage {
         .layoutWeight(1)
         Text('★')
           .fontSize(18)
-          .fontColor(MisakaColors.PRIMARY)
+          .fontColor(this.themeColors().PRIMARY)
           .onClick((): void => {
             this.repo.removeFavoriteQuestion(entry.bankId, entry.question.id);
             this.tick += 1;
@@ -295,14 +302,14 @@ struct FavoritePage {
         .width('100%')
       Text(`正确答案：${this.correctAnswerText(entry.question)}`)
         .fontSize(13)
-        .fontColor(MisakaColors.TEXT_SUB)
+        .fontColor(this.themeColors().TEXT_SUB)
         .width('100%')
       if (entry.question.options.some((option: Option): boolean => option.analysis.trim().length > 0)) {
         ForEach(entry.question.options, (option: Option) => {
           Column({ space: 3 }) {
             Text(`${option.key}. ${option.text}`)
               .fontSize(13)
-              .fontColor(MisakaColors.TEXT)
+              .fontColor(this.themeColors().TEXT)
               .width('100%')
             OptionAnalysisText({ reason: option.analysis })
           }
@@ -312,12 +319,12 @@ struct FavoritePage {
       if (entry.question.analysis.trim().length > 0) {
         Text(`总解析：${entry.question.analysis}`)
           .fontSize(12)
-          .fontColor(MisakaColors.TEXT_SUB)
+          .fontColor(this.themeColors().TEXT_SUB)
           .width('100%')
       }
     }
     .padding(12)
-    .backgroundColor(MisakaColors.CARD)
+    .backgroundColor(this.themeColors().CARD)
     .borderRadius(14)
     .width('100%')
   }
@@ -370,7 +377,7 @@ struct FavoritePage {
           Row({ space: 6 }) {
             Text(this.isGroupExpanded(group.name) ? '▾' : '▸')
               .fontSize(14)
-              .fontColor(MisakaColors.TEXT_SUB)
+              .fontColor(this.themeColors().TEXT_SUB)
               .width(28)
               .height(28)
               .textAlign(TextAlign.Center)
@@ -415,11 +422,11 @@ struct FavoritePage {
         Text(title)
           .fontSize(15)
           .fontWeight(selected ? FontWeight.Medium : FontWeight.Normal)
-          .fontColor(MisakaColors.TEXT)
+          .fontColor(this.themeColors().TEXT)
           .maxLines(1)
         Text(sub)
           .fontSize(12)
-          .fontColor(MisakaColors.TEXT_SUB)
+          .fontColor(this.themeColors().TEXT_SUB)
           .maxLines(1)
       }
       .alignItems(HorizontalAlign.Start)
@@ -427,12 +434,12 @@ struct FavoritePage {
       if (selected) {
         Text('✓')
           .fontSize(14)
-          .fontColor(MisakaColors.PRIMARY)
+          .fontColor(this.themeColors().PRIMARY)
       }
     }
     .padding(12)
     .borderRadius(12)
-    .backgroundColor(selected ? MisakaColors.PRIMARY_SOFT : Color.Transparent)
+    .backgroundColor(selected ? this.themeColors().PRIMARY_SOFT : Color.Transparent)
     .width('100%')
     .onClick((): void => {
       onTap();

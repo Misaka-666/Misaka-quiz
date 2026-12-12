@@ -6,7 +6,8 @@ import { common } from '@kit.AbilityKit';
 import { picker } from '@kit.CoreFileKit';
 import { util } from '@kit.ArkTS';
 import { QuizRepository } from '../state/QuizRepository';
-import { Question, QuizBank, QuestionImage, Option } from '../domain/Models';
+import { Question, QuizBank, QuestionType, QuestionImage, Option } from '../domain/Models';
+import { resolveJudgeOption } from '../importer/model/JudgeAnswer';
 import type { HandbookQuestion } from '../importer/HandbookIndex';
 import {
   HandbookArchive, HandbookImportPreview, HANDBOOK_INDEX_FILE, MAX_HANDBOOK_BYTES, parseHandbookArchive
@@ -18,6 +19,12 @@ import { MisakaColors, TypeBadge, PillButton, InfoNotice, OptionAnalysisText } f
 @Entry
 @Component
 struct BankDetailPage {
+
+  @StorageProp('quizThemeMode') themeMode: string = 'light';
+
+  private themeColors(): MisakaColors {
+    return MisakaColors.forMode(this.themeMode);
+  }
   private repo: QuizRepository = QuizRepository.getInstance();
   private handbookArchive: HandbookArchive | null = null;
   private handbookIndex: Record<string, HandbookQuestion> = {};
@@ -146,7 +153,7 @@ struct BankDetailPage {
         if (this.tick >= 0 && this.bank() !== null && this.bankId !== this.repo.activeBankId) {
           Text('设为当前')
             .fontSize(14)
-            .fontColor(MisakaColors.PRIMARY)
+            .fontColor(this.themeColors().PRIMARY)
             .onClick((): void => {
               this.repo.setActiveBank(this.bankId);
               this.tick += 1;
@@ -166,6 +173,7 @@ struct BankDetailPage {
             }
             .width('100%')
             .bindSheet($$this.showHandbookPreview, this.handbookPreviewSheet(), {
+              backgroundColor: this.themeColors().PAPER_SURFACE,
               height: SheetSize.LARGE, dragBar: true
             })
           }
@@ -185,8 +193,9 @@ struct BankDetailPage {
     }
     .width('100%')
     .height('100%')
-    .backgroundColor(MisakaColors.BG)
+    .backgroundColor(this.themeColors().BG)
     .bindSheet($$this.showPreview, this.previewSheet(), {
+      backgroundColor: this.themeColors().PAPER_SURFACE,
       height: SheetSize.LARGE,
       dragBar: true
     })
@@ -201,7 +210,7 @@ struct BankDetailPage {
         .width('100%')
       Text(`目标题库 · ${this.bank()?.name ?? ''}`)
         .fontSize(14)
-        .fontColor(MisakaColors.TEXT_SUB)
+        .fontColor(this.themeColors().TEXT_SUB)
         .width('100%')
       Scroll() {
         Text(this.handbookSummary)
@@ -226,7 +235,7 @@ struct BankDetailPage {
     .padding(20)
     .width('100%')
     .height('100%')
-    .backgroundColor(MisakaColors.BG)
+    .backgroundColor(this.themeColors().BG)
   }
 
   @Builder
@@ -254,21 +263,21 @@ struct BankDetailPage {
     Row({ space: 10 }) {
       Text(`${index + 1}`)
         .fontSize(13)
-        .fontColor(MisakaColors.TEXT_SUB)
+        .fontColor(this.themeColors().TEXT_SUB)
         .width(32)
       TypeBadge({ type: question.type })
       Text(question.question)
         .fontSize(14)
-        .fontColor(MisakaColors.TEXT)
+        .fontColor(this.themeColors().TEXT)
         .maxLines(2)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
         .layoutWeight(1)
       Text('›')
         .fontSize(16)
-        .fontColor(MisakaColors.TEXT_SUB)
+        .fontColor(this.themeColors().TEXT_SUB)
     }
     .padding(12)
-    .backgroundColor(MisakaColors.CARD)
+    .backgroundColor(this.themeColors().CARD)
     .borderRadius(12)
     .width('100%')
     .onClick((): void => {
@@ -282,7 +291,7 @@ struct BankDetailPage {
     Row({ space: 10 }) {
       Text(question.question)
         .fontSize(13)
-        .fontColor(MisakaColors.TEXT_SUB)
+        .fontColor(this.themeColors().TEXT_SUB)
         .maxLines(1)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
         .layoutWeight(1)
@@ -295,7 +304,7 @@ struct BankDetailPage {
       } })
     }
     .padding(10)
-    .backgroundColor(MisakaColors.MUTED)
+    .backgroundColor(this.themeColors().MUTED)
     .borderRadius(10)
     .width('100%')
   }
@@ -323,7 +332,7 @@ struct BankDetailPage {
         if (question.number.length > 0) {
           Text(question.number)
             .fontSize(12)
-            .fontColor(MisakaColors.TEXT_SUB)
+            .fontColor(this.themeColors().TEXT_SUB)
         }
       }
       Text(question.question)
@@ -336,15 +345,17 @@ struct BankDetailPage {
           .height(240)
           .objectFit(ImageFit.Contain)
           .borderRadius(10)
-          .backgroundColor(MisakaColors.MUTED)
+          .backgroundColor(this.themeColors().MUTED)
       }, (image: QuestionImage): string => image.id)
       ForEach(question.options, (option: Option) => {
         Row({ space: 8 }) {
           Text(option.key)
             .fontSize(14)
             .fontWeight(FontWeight.Medium)
-            .fontColor(question.answer.some((value): boolean => value.toUpperCase() === option.key.toUpperCase())
-              ? MisakaColors.GREEN : MisakaColors.TEXT)
+            .fontColor((question.type === QuestionType.JUDGE
+              ? resolveJudgeOption(question.answer, question.options)?.key === option.key
+              : question.answer.some((value): boolean => value.toUpperCase() === option.key.toUpperCase()))
+              ? this.themeColors().GREEN : this.themeColors().TEXT)
           Column({ space: 4 }) {
             Text(option.text)
               .fontSize(15)
@@ -358,7 +369,7 @@ struct BankDetailPage {
       }, (option: Option): string => `${question.id}-${option.key}`)
       Text(`答案：${this.referenceAnswer(question)}`)
         .fontSize(15)
-        .fontColor(MisakaColors.GREEN)
+        .fontColor(this.themeColors().GREEN)
         .width('100%')
       if (question.analysis.trim().length > 0) {
         Text('总解析')

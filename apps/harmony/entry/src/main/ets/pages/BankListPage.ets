@@ -12,6 +12,7 @@ import {
   AiEntityAppearance, AiStreamCallback
 } from '../ai/AiTypes';
 import { AiBankAnalysisCache } from '../ai/AiBankAnalysisCache';
+import { AiSingleQuestionCache } from '../ai/AiSingleQuestionCache';
 import { parseBankAnalysis, AI_BANK_ANALYSIS_MAX_QUESTIONS } from '../ai/AiCodec';
 import { appendAiReasoningPreview } from '../ai/AiSse';
 import { MisakaColors, PillButton, StatusChip, InfoNotice, AiReasoningLine } from './common/QuizWidgets';
@@ -44,6 +45,12 @@ class BankAiPanel {
 @Entry
 @Component
 struct BankListPage {
+
+  @StorageProp('quizThemeMode') themeMode: string = 'light';
+
+  private themeColors(): MisakaColors {
+    return MisakaColors.forMode(this.themeMode);
+  }
   private repo: QuizRepository = QuizRepository.getInstance();
   @State tick: number = 0;
   @State renamingBankId: string = '';
@@ -242,17 +249,17 @@ struct BankListPage {
         Blank()
         Text(this.tick >= 0 ? `共 ${this.repo.banks.length} 库` : '')
           .fontSize(13)
-          .fontColor(MisakaColors.TEXT_SUB)
+          .fontColor(this.themeColors().TEXT_SUB)
         Text('搜索')
           .fontSize(14)
-          .fontColor(MisakaColors.PRIMARY)
+          .fontColor(this.themeColors().PRIMARY)
           .padding({ left: 10, right: 10, top: 4, bottom: 4 })
           .onClick((): void => {
             router.pushUrl({ url: 'pages/QuestionSearchPage' });
           })
         Text('AI 分析')
           .fontSize(14)
-          .fontColor(MisakaColors.ACCENT_PURPLE)
+          .fontColor(this.themeColors().ACCENT_PURPLE)
           .padding({ left: 10, right: 10, top: 4, bottom: 4 })
           .onClick((): void => {
             this.openAiSheet();
@@ -263,6 +270,7 @@ struct BankListPage {
       // ponytail: 同一节点链两个 bindSheet 时第一个（改名）打不开（v0.9.0 加 AI sheet 后回归），
       // 拆到不同节点各挂一个；升级路径 = 官方多 sheet 支持明确后合并回去
       .bindSheet($$this.showRename, this.renameSheet(), {
+        backgroundColor: this.themeColors().PAPER_SURFACE,
         height: SheetSize.FIT_CONTENT,
         dragBar: true
       })
@@ -282,8 +290,9 @@ struct BankListPage {
     }
     .width('100%')
     .height('100%')
-    .backgroundColor(MisakaColors.BG)
+    .backgroundColor(this.themeColors().BG)
     .bindSheet($$this.showAiSheet, this.aiSheet(), {
+      backgroundColor: this.themeColors().PAPER_SURFACE,
       height: SheetSize.LARGE,
       dragBar: true
     })
@@ -294,14 +303,14 @@ struct BankListPage {
     if (this.repo.banks.length === 0) {
       Text('还没有题库，去「导入」页导入或添加内置题库。')
         .fontSize(14)
-        .fontColor(MisakaColors.TEXT_SUB)
+        .fontColor(this.themeColors().TEXT_SUB)
         .padding(20)
     }
     ForEach(this.groups(), (group: BankGroup) => {
       Column({ space: 8 }) {
         Text(group.name)
           .fontSize(13)
-          .fontColor(MisakaColors.TEXT_SUB)
+          .fontColor(this.themeColors().TEXT_SUB)
         ForEach(group.banks, (bank: QuizBank) => {
           this.bankCard(bank)
         }, (bank: QuizBank): string => bank.id)
@@ -322,15 +331,15 @@ struct BankListPage {
             if (bank.id === this.repo.activeBankId) {
               Text('当前')
                 .fontSize(11)
-                .fontColor(MisakaColors.ON_BRAND)
-                .backgroundColor(MisakaColors.PRIMARY)
+                .fontColor(this.themeColors().ON_BRAND)
+                .backgroundColor(this.themeColors().PRIMARY)
                 .borderRadius(6)
                 .padding({ left: 6, right: 6, top: 2, bottom: 2 })
             }
           }
           Text(`${this.questionCount(bank)} 题`)
             .fontSize(13)
-            .fontColor(MisakaColors.TEXT_SUB)
+            .fontColor(this.themeColors().TEXT_SUB)
         }
         .alignItems(HorizontalAlign.Start)
         .layoutWeight(1)
@@ -358,6 +367,7 @@ struct BankListPage {
               value: '删除',
               action: (): void => {
                 this.repo.deleteBank(bank.id);
+                AiSingleQuestionCache.clearBank(this.context().filesDir, bank.id);
                 this.tick += 1;
               }
             },
@@ -367,7 +377,7 @@ struct BankListPage {
       }
     }
     .padding(12)
-    .backgroundColor(MisakaColors.CARD)
+    .backgroundColor(this.themeColors().CARD)
     .borderRadius(14)
     .width('100%')
   }
@@ -411,14 +421,14 @@ struct BankListPage {
         Text(bank.name)
           .fontSize(14)
           .fontWeight(FontWeight.Medium)
-          .fontColor(MisakaColors.TEXT)
+          .fontColor(this.themeColors().TEXT)
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
         Text(bank.questions.length > AI_BANK_ANALYSIS_MAX_QUESTIONS
           ? `${bank.questions.length} 题（分析取前 ${AI_BANK_ANALYSIS_MAX_QUESTIONS} 题）`
           : `${bank.questions.length} 题`)
           .fontSize(12)
-          .fontColor(MisakaColors.TEXT_SUB)
+          .fontColor(this.themeColors().TEXT_SUB)
       }
       .alignItems(HorizontalAlign.Start)
       .layoutWeight(1)
@@ -434,27 +444,27 @@ struct BankListPage {
         Text('概述')
           .fontSize(13)
           .fontWeight(FontWeight.Medium)
-          .fontColor(MisakaColors.PRIMARY)
+          .fontColor(this.themeColors().PRIMARY)
         Text(panel.result.overview)
           .fontSize(13)
           .lineHeight(20)
-          .fontColor(MisakaColors.TEXT)
+          .fontColor(this.themeColors().TEXT)
           .width('100%')
 
         if (panel.result.clusters.length > 0) {
           Text('知识点聚类')
             .fontSize(13)
             .fontWeight(FontWeight.Medium)
-            .fontColor(MisakaColors.PRIMARY)
+            .fontColor(this.themeColors().PRIMARY)
           ForEach(panel.result.clusters, (cluster: AiBankCluster, index?: number) => {
             Column({ space: 3 }) {
               Text(`${(index ?? 0) + 1}. ${cluster.topic}（${cluster.questionNumbers.join('、')}）`)
                 .fontSize(13)
-                .fontColor(MisakaColors.TEXT)
+                .fontColor(this.themeColors().TEXT)
               if (cluster.reason.length > 0) {
                 Text(cluster.reason)
                   .fontSize(12)
-                  .fontColor(MisakaColors.TEXT_SUB)
+                  .fontColor(this.themeColors().TEXT_SUB)
               }
             }
             .width('100%')
@@ -466,12 +476,12 @@ struct BankListPage {
           Text('易混淆题对')
             .fontSize(13)
             .fontWeight(FontWeight.Medium)
-            .fontColor(MisakaColors.PRIMARY)
+            .fontColor(this.themeColors().PRIMARY)
           ForEach(panel.result.confusingPairs, (pair: AiConfusingPair) => {
             Text(`题 ${pair.questionA} ↔ 题 ${pair.questionB}${pair.reason.length > 0 ? `：${pair.reason}` : ''}`)
               .fontSize(12)
               .lineHeight(19)
-              .fontColor(MisakaColors.TEXT_SUB)
+              .fontColor(this.themeColors().TEXT_SUB)
               .width('100%')
           }, (pair: AiConfusingPair): string => `${panel.bankId}-p-${pair.questionA}-${pair.questionB}`)
         }
@@ -480,12 +490,12 @@ struct BankListPage {
           Text('知识递进链')
             .fontSize(13)
             .fontWeight(FontWeight.Medium)
-            .fontColor(MisakaColors.PRIMARY)
+            .fontColor(this.themeColors().PRIMARY)
           ForEach(panel.result.progressions, (prog: AiProgression) => {
             Text(`${prog.chain.join(' → ')}${prog.description.length > 0 ? `：${prog.description}` : ''}`)
               .fontSize(12)
               .lineHeight(19)
-              .fontColor(MisakaColors.TEXT_SUB)
+              .fontColor(this.themeColors().TEXT_SUB)
               .width('100%')
           }, (prog: AiProgression): string => `${panel.bankId}-g-${prog.chain.join('-')}`)
         }
@@ -494,12 +504,12 @@ struct BankListPage {
           Text('记忆技巧')
             .fontSize(13)
             .fontWeight(FontWeight.Medium)
-            .fontColor(MisakaColors.PRIMARY)
+            .fontColor(this.themeColors().PRIMARY)
           ForEach(panel.result.memoryTips, (tip: string, tipIndex?: number) => {
             Text(`${(tipIndex ?? 0) + 1}. ${tip}`)
               .fontSize(12)
               .lineHeight(19)
-              .fontColor(MisakaColors.TEXT_SUB)
+              .fontColor(this.themeColors().TEXT_SUB)
               .width('100%')
           }, (_tip: string, tipIndex?: number): string => `${panel.bankId}-t-${tipIndex ?? 0}`)
         }
@@ -508,11 +518,11 @@ struct BankListPage {
           Text('复习策略')
             .fontSize(13)
             .fontWeight(FontWeight.Medium)
-            .fontColor(MisakaColors.PRIMARY)
+            .fontColor(this.themeColors().PRIMARY)
           Text(panel.result.reviewStrategy)
             .fontSize(12)
             .lineHeight(19)
-            .fontColor(MisakaColors.TEXT_SUB)
+            .fontColor(this.themeColors().TEXT_SUB)
             .width('100%')
         }
 
@@ -520,14 +530,14 @@ struct BankListPage {
           Text('知识点关联图谱')
             .fontSize(13)
             .fontWeight(FontWeight.Medium)
-            .fontColor(MisakaColors.PRIMARY)
+            .fontColor(this.themeColors().PRIMARY)
           ForEach(panel.result.entityKnowledgeMap, (entity: AiEntityKnowledge) => {
             Column({ space: 3 }) {
               Row({ space: 6 }) {
                 Text(entity.entity)
                   .fontSize(13)
                   .fontWeight(FontWeight.Medium)
-                  .fontColor(MisakaColors.TEXT)
+                  .fontColor(this.themeColors().TEXT)
                 if (entity.category.length > 0) {
                   StatusChip({ label: entity.category, tone: 'primary' })
                 }
@@ -535,7 +545,7 @@ struct BankListPage {
               ForEach(entity.appearances, (app: AiEntityAppearance) => {
                 Text(`题 ${app.questionNumber}${app.knowledgePoint.length > 0 ? `：${app.knowledgePoint}` : ''}`)
                   .fontSize(12)
-                  .fontColor(MisakaColors.TEXT_SUB)
+                  .fontColor(this.themeColors().TEXT_SUB)
                   .width('100%')
               }, (app: AiEntityAppearance): string => `${panel.bankId}-e-${entity.entity}-${app.questionNumber}`)
             }
@@ -556,17 +566,17 @@ struct BankListPage {
         Text(panel.bankName)
           .fontSize(15)
           .fontWeight(FontWeight.Bold)
-          .fontColor(MisakaColors.PRIMARY)
+          .fontColor(this.themeColors().PRIMARY)
           .layoutWeight(1)
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
         if (panel.status === 'done' && panel.result !== null && !this.aiQueueRunning) {
           Text(panel.fromCache ? '缓存' : '已完成')
             .fontSize(11)
-            .fontColor(MisakaColors.TEXT_SUB)
+            .fontColor(this.themeColors().TEXT_SUB)
           Text('重新分析')
             .fontSize(12)
-            .fontColor(MisakaColors.ACCENT_PURPLE)
+            .fontColor(this.themeColors().ACCENT_PURPLE)
             .onClick((): void => {
               this.reanalyzeOne(panel.bankId);
             })
@@ -590,7 +600,7 @@ struct BankListPage {
     }
     .padding(12)
     .borderRadius(12)
-    .backgroundColor(MisakaColors.CARD)
+    .backgroundColor(this.themeColors().CARD)
     .width('100%')
     .alignItems(HorizontalAlign.Start)
   }
@@ -601,7 +611,7 @@ struct BankListPage {
       Text('AI 题库分析')
         .fontSize(17)
         .fontWeight(FontWeight.Bold)
-        .fontColor(MisakaColors.TEXT)
+        .fontColor(this.themeColors().TEXT)
         .padding({ top: 6, bottom: 10 })
       Scroll() {
         Column({ space: 12 }) {
@@ -644,6 +654,6 @@ struct BankListPage {
     }
     .width('100%')
     .height('100%')
-    .backgroundColor(MisakaColors.BG)
+    .backgroundColor(this.themeColors().BG)
   }
 }

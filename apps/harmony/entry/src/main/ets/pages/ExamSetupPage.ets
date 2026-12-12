@@ -20,6 +20,12 @@ const COUNT_OPTIONS: number[] = [10, 20, 50, 100];
 @Entry
 @Component
 struct ExamSetupPage {
+
+  @StorageProp('quizThemeMode') themeMode: string = 'light';
+
+  private themeColors(): MisakaColors {
+    return MisakaColors.forMode(this.themeMode);
+  }
   private repo: QuizRepository = QuizRepository.getInstance();
   @State tick: number = 0;
   @State countMode: string = '100';       // '100' | '50' | 'all' | 'custom'
@@ -242,7 +248,7 @@ struct ExamSetupPage {
                 TypeBadge({ type: type })
                 Text(`可用 ${this.availableCount(type)}`)
                   .fontSize(12)
-                  .fontColor(MisakaColors.TEXT_SUB)
+                  .fontColor(this.themeColors().TEXT_SUB)
                   .width(64)
                 TextInput({ text: this.typeCounts[index], placeholder: '0' })
                   .type(InputType.Number)
@@ -252,7 +258,7 @@ struct ExamSetupPage {
                   })
                 Text('题 ×')
                   .fontSize(12)
-                  .fontColor(MisakaColors.TEXT_SUB)
+                  .fontColor(this.themeColors().TEXT_SUB)
                 TextInput({ text: this.typeScores[index], placeholder: '分' })
                   .type(InputType.Number)
                   .width(64)
@@ -261,7 +267,7 @@ struct ExamSetupPage {
                   })
                 Text('分')
                   .fontSize(12)
-                  .fontColor(MisakaColors.TEXT_SUB)
+                  .fontColor(this.themeColors().TEXT_SUB)
               }
               .width('100%')
             }, (type: string): string => `type-row-${type}`)
@@ -291,7 +297,7 @@ struct ExamSetupPage {
               this.tick += 1;
             } })
           }
-          .backgroundColor(MisakaColors.CARD)
+          .backgroundColor(this.themeColors().CARD)
           .borderRadius(12)
           .padding(8)
           .width('100%')
@@ -315,6 +321,6 @@ struct ExamSetupPage {
     }
     .width('100%')
     .height('100%')
-    .backgroundColor(MisakaColors.BG)
+    .backgroundColor(this.themeColors().BG)
   }
 }

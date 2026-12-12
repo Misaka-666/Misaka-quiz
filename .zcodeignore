@@ -1,0 +1,118 @@
+.ace-tool/
+.DS_Store
+Thumbs.db
+*.log
+*.tmp
+
+node_modules/
+dist/
+coverage/
+
+# Android local/build artifacts
+apps/android/.gradle/
+apps/android/.gradle-project-cache/
+apps/android/local.properties
+apps/android/keystore/
+apps/android/keystore.properties
+apps/android/app/build/
+apps/android/build/
+
+# Editor / IDE
+.idea/
+.vscode/
+
+# Local temporary comparison / backup files
+_compare_original_zip/
+_head_app.js
+*_before_*.js
+_banks_preview.html
+_dom_dump.html
+_edge_home.png
+.gradle-home/
+apps/web/app.js.bak_v23
+apps/web/shiroha_quiz_v23_data_tools_patch/
+
+# Local archives and release packages
+releases/
+apps/shiroha-quiz-*.zip
+
+# Local temporary zip archives
+shiroha_quiz_*.zip
+apps/android/app/src/main.zip
+
+# Source design assets (PNG source files, WebP equivalents already committed)
+# Local build scripts
+build-release.cmd
+build-release.ps1
+build-release-native.cmd
+build-release-native.ps1
+
+# Local convenience scripts
+open-web.bat
+open-app-web.bat
+
+# Temporary archives
+apps/web.zip
+*.zip
+
+# Local images / chat exports
+微信图片_*.jpg
+
+# Added by source-upload script
+source-upload.ps1
+tools/
+!test/native-parser-regression/tools/
+
+# Local test data
+test/*.docx
+apps/android/.gradle-user-home/
+
+# ZIP archives (redundant with folder content)
+assets/*.zip
+.codex/
+run-regression.ps1
+.gradle-user-home/
+
+# Private / personal
+docs/copyright/
+
+# Admin / Server modules (only on content-admin branch)
+apps/admin/
+apps/server/
+
+# Server runtime
+*.sqlite
+.env
+
+# harmony dev scratch (screenshots, pulled zips)
+.hvigor-shots/
+
+# ===== ↑ 以上同步自 .gitignore（「从 .gitignore 同步」只重写以上部分）=====
+.git/
+.hg/
+.svn/
+bower_components/
+jspm_packages/
+__pycache__/
+site-packages/
+venv/
+htmlcov/
+lcov-report/
+cmakefiles/
+cmake-build-*/
+bazel-*/
+pods/
+deriveddata/
+storybook-static/
+playwright-report/
+test-results/
+allure-results/
+allure-report/
+cdk.out/
+*.egg-info/
+*.dist-info/
+eggs/
+pip-wheel-metadata/
+wheels/
+# ----- ↑ 以上为 ZCode 默认排除规则（自定义规则请写在本行下方，不会被同步/恢复改动）-----
+# 自定义规则写在下方（本行提示可删除）

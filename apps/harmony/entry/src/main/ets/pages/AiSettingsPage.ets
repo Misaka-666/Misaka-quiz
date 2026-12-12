@@ -56,6 +56,12 @@ function digitsOnly(value: string, maxLen: number): string {
 @Entry
 @Component
 struct AiSettingsPage {
+
+  @StorageProp('quizThemeMode') themeMode: string = 'light';
+
+  private themeColors(): MisakaColors {
+    return MisakaColors.forMode(this.themeMode);
+  }
   private repo: QuizRepository = QuizRepository.getInstance();
   @State tick: number = 0;
   @State provider: string = 'DeepSeek';
@@ -151,7 +157,7 @@ struct AiSettingsPage {
       message: '确认清除 AI 配置？这会清除当前保存的 API 地址、API Key 和模型名称，并关闭所有 AI 功能开关。清除后需要重新填写才能继续使用 AI。',
       primaryButton: {
         value: '确认清除',
-        fontColor: MisakaColors.RED,
+        fontColor: this.themeColors().RED,
         action: (): void => {
           this.repo.clearAiConfig();
           this.apiBaseUrl = '';
@@ -215,7 +221,7 @@ struct AiSettingsPage {
         if (aiProviderPreset(this.provider) !== null) {
           Text(aiProviderPreset(this.provider)?.hint ?? '')
             .fontSize(12)
-            .fontColor(MisakaColors.TEXT_SUB)
+            .fontColor(this.themeColors().TEXT_SUB)
             .width('100%')
         }
         TextInput({ text: this.apiBaseUrl, placeholder: 'API 地址（https://api.example.com/v1）' })
@@ -264,13 +270,13 @@ struct AiSettingsPage {
         if (this.statusText.length > 0) {
           Text(this.statusText)
             .fontSize(12)
-            .fontColor(this.statusWarn ? MisakaColors.RED : MisakaColors.PRIMARY)
+            .fontColor(this.statusWarn ? this.themeColors().RED : this.themeColors().PRIMARY)
             .width('100%')
         }
       }
       .padding(16)
       .borderRadius(14)
-      .backgroundColor(MisakaColors.CARD)
+      .backgroundColor(this.themeColors().CARD)
       .width('100%')
       .alignItems(HorizontalAlign.Start)
 
@@ -312,7 +318,7 @@ struct AiSettingsPage {
       }
       .padding(16)
       .borderRadius(14)
-      .backgroundColor(MisakaColors.CARD)
+      .backgroundColor(this.themeColors().CARD)
       .width('100%')
       .alignItems(HorizontalAlign.Start)
 
@@ -325,7 +331,7 @@ struct AiSettingsPage {
           Column({ space: 4 }) {
             Text('单次题数')
               .fontSize(12)
-              .fontColor(MisakaColors.TEXT_SUB)
+              .fontColor(this.themeColors().TEXT_SUB)
             TextInput({ text: this.maxQuestionsText, placeholder: '20' })
               .fontSize(14)
               .type(InputType.Number)
@@ -337,7 +343,7 @@ struct AiSettingsPage {
           Column({ space: 4 }) {
             Text('超时秒数')
               .fontSize(12)
-              .fontColor(MisakaColors.TEXT_SUB)
+              .fontColor(this.themeColors().TEXT_SUB)
             TextInput({ text: this.timeoutText, placeholder: '60' })
               .fontSize(14)
               .type(InputType.Number)
@@ -352,7 +358,7 @@ struct AiSettingsPage {
         Column({ space: 4 }) {
           Text('AI 重构原文上限')
             .fontSize(12)
-            .fontColor(MisakaColors.TEXT_SUB)
+            .fontColor(this.themeColors().TEXT_SUB)
           TextInput({ text: this.refactorMaxCharsText, placeholder: '30000' })
             .fontSize(14)
             .type(InputType.Number)
@@ -364,7 +370,7 @@ struct AiSettingsPage {
         .alignItems(HorizontalAlign.Start)
         Text('保存范围：单次题数 5–100，超时 15–180 秒，AI重构原文上限 5000–80000 字；超出范围会自动修正。')
           .fontSize(12)
-          .fontColor(MisakaColors.TEXT_SUB)
+          .fontColor(this.themeColors().TEXT_SUB)
           .width('100%')
         Row() {
           PillButton({ label: '保存处理限制', primary: false, grow: true, onTap: (): void => {
@@ -375,13 +381,13 @@ struct AiSettingsPage {
         if (this.limitStatusText.length > 0) {
           Text(this.limitStatusText)
             .fontSize(12)
-            .fontColor(MisakaColors.PRIMARY)
+            .fontColor(this.themeColors().PRIMARY)
             .width('100%')
         }
       }
       .padding(16)
       .borderRadius(14)
-      .backgroundColor(MisakaColors.CARD)
+      .backgroundColor(this.themeColors().CARD)
       .width('100%')
       .alignItems(HorizontalAlign.Start)
 
@@ -407,7 +413,7 @@ struct AiSettingsPage {
         Blank()
         Text('导入核对 / 题目分析 / 接口配置')
           .fontSize(12)
-          .fontColor(MisakaColors.TEXT_SUB)
+          .fontColor(this.themeColors().TEXT_SUB)
       }
       .width('100%')
       .padding(16)
@@ -430,6 +436,6 @@ struct AiSettingsPage {
     }
     .width('100%')
     .height('100%')
-    .backgroundColor(MisakaColors.BG)
+    .backgroundColor(this.themeColors().BG)
   }
 }
