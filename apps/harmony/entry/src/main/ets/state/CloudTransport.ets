@@ -2,8 +2,8 @@ import { asset } from '@kit.AssetStoreKit';
 import { util } from '@kit.ArkTS';
 import { http } from '@kit.NetworkKit';
 import { fileIo } from '@kit.CoreFileKit';
-import { readBytes, digest, writeBytes } from './ContinuationFiles';
-import { MAX_ASSET_BYTES, mapImagePaths, jsonRecord } from './ContinuationCodec';
+import { readBytes, digest, writeBytes } from './ImageFiles';
+import { MAX_ASSET_BYTES, mapImagePaths, jsonRecord } from './PracticeData';
 import { CloudAuthError, Journal, Batch, Page, Change } from './CloudCodec';
 
 function credential(url: string, device: string): asset.AssetMap {

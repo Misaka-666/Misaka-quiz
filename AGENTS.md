@@ -22,6 +22,8 @@
 
 ## 模块路径补充
 
+- 鸿蒙列表搜索用 `pages/common/QuizListSearch.ets` 和 `state/QuestionSearch.ts`。题卡通过 `pages/common/ReviewListSource.ets` 按需创建。收藏夹和错题本单独保留练习范围。
+
 - 鸿蒙待做笔记：`state/PendingNotes.ts` 关联原题和排序，`QuizRepository.ets` 负责保存。`pages/PracticePage.ets` 标记，`pages/NotebookPage.ets` 回看和完成。同步键为 `note:`。
 
 - 私人云同步：`apps/sync/` 是 Go 服务与 Compose，账号、登录和 V3 迁移见同目录 `accounts.go`。部署见 README 和 `服务器升级交接.md`。鸿蒙 `state/CloudCodec.ts` 拆分和合并数据，`CloudQueue.ts` 处理回执，`CloudSync.ets` 和 `CloudTransport.ets` 对接存档、网络和凭证。双端回归见 `test/harmony-parser-regression/cloud-sync.mjs`。
@@ -32,8 +34,7 @@
 
 - 鸿蒙题库分组：`entry/src/main/ets/state/BankGroups.ts` 处理归组、同名和进度。`pages/common/BankGroupPicker.ets` 供题库管理和导入页共用。
 
-- 鸿蒙接续：`apps/harmony/entry/src/main/ets/state/ContinuationCodec.ts`（纯逻辑）、同目录 `ContinuationFiles.ets`（文件资产）和 `PracticeContinuation.ets`（系统生命周期）。接收页在 `pages/ContinuationPage.ets`。
-- 接续验证：`test/harmony-parser-regression/continuation.mjs`。使用规则和真机验收见 `docs/harmony/练习接续.md`。模拟器不能验证系统接续。
+- 鸿蒙练习和云同步共用 `state/PracticeData.ts`。题图读写和摘要在 `state/ImageFiles.ets`。仓库、旧存档和题图回归见 `test/harmony-parser-regression/repository.mjs`。
 - 鸿蒙系统分享导入：`entryability/EntryAbility.ets` 接收 Want，`importer/SharedQuestionImport.ets` 读取文件，`pages/SharedImportPage.ets` 复用 `ImportPage.ets`。
 
 ## 已核实的命令
@@ -42,7 +43,7 @@
 | --- | --- |
 | 鸿蒙构建和归档 | 在仓库根运行 `powershell -NoProfile -ExecutionPolicy Bypass -File apps/harmony/build-hap.ps1`。HAP 按版本保存在 `apps/harmony/dist/haps/`。 |
 | 鸿蒙装机运行 | `devecocli run --device 127.0.0.1:5555`（WideFoldM4 阔折叠模拟器为主力 UI 验证环境） |
-| 鸿蒙 Node 自检（8 项） | `node --import ./test/harmony-parser-regression/ts-node.mjs test/harmony-parser-regression/<name>.mjs`，name ∈ `run-regression`（解析回归 39 用例）/ `ai-client` / `theme-tokens`（含版本一致性）/ `session-core` / `study-ops` / `backup-roundtrip` / `models-roundtrip` / `continuation` |
+| 鸿蒙 Node 自检（8 项） | `node --import ./test/harmony-parser-regression/ts-node.mjs test/harmony-parser-regression/<name>.mjs`，name ∈ `run-regression`（解析回归 39 用例）/ `ai-client` / `theme-tokens`（含版本一致性）/ `session-core` / `study-ops` / `backup-roundtrip` / `models-roundtrip` / `repository` |
 | Android 构建 | `cd apps/android && ./gradlew assembleNativeDebug` |
 | Android 解析器回归 | 见 `test/native-parser-regression/README.md`（Kotlin runner 内嵌运行） |
 | Web 本地预览 | `npx serve apps/web` |

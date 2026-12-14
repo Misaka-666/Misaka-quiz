@@ -2,8 +2,11 @@
  * 错题本 — 题库范围、掌握状态与题型筛选、手动复习排序、今日到期复习。
  */
 import { BankGroup, bankGroups } from '../state/BankGroups';
+import { ReviewListSource } from './common/ReviewListSource';
+import { QuizListSearch, SearchPracticeHeader } from './common/QuizListSearch';
+import { matchesListQuestion, searchTokens } from '../state/QuestionSearch';
 import { router } from '@kit.ArkUI';
-import { QuizRepository } from '../state/QuizRepository';
+import { QuizRepository, WrongBookSmartReviewSummary } from '../state/QuizRepository';
 import {
   WrongQuestionEntry, WrongStatus, Question, QuestionType, QuizBank
 } from '../domain/Models';
@@ -31,7 +34,14 @@ struct WrongBookPage {
     return MisakaColors.forMode(this.themeMode);
   }
   private repo: QuizRepository = QuizRepository.getInstance();
-  @State tick: number = 0;
+  private rows: ReviewListSource<WrongQuestionEntry> = new ReviewListSource<WrongQuestionEntry>();
+  private practiceEntries: WrongQuestionEntry[] = [];
+  private listScroller: Scroller = new Scroller();
+  private tokens: string[] = [];
+  @State searchCount: number = -1;
+  private revision: number = 0;
+  @State filteredCount: number = 0;
+  @State sheetTick: number = 0;
   @State filter: string = WRONG_FILTER_NOT_MASTERED;
   @State questionType: string = '';
   @State sort: string = WRONG_SORT_RECENT;
@@ -40,26 +50,48 @@ struct WrongBookPage {
   @State expandedScopeGroups: string[] = [];
 
   onPageShow(): void {
-    // 从练习页返回时刷新到期计数/列表
-    this.tick += 1;
+    // 从练习返回时，同一题的作答或题干可能已经改变。
+    this.revision++;
+    this.refresh();
   }
 
-  private scopedEntries(): WrongQuestionEntry[] {
-    return this.repo.wrongBookEntriesForScope();
+  @State scopeLabel: string = '';
+  @State scopeCount: number = 0;
+  @State notMastered: number = 0;
+  @State reviewCount: number = 0;
+  @State smartEnabled: boolean = false;
+  @State today: WrongBookSmartReviewSummary = new WrongBookSmartReviewSummary(0, 0, 0);
+
+  private refresh(edited?: WrongQuestionEntry): void {
+    const scoped = this.repo.wrongBookEntriesForScope();
+    const filtered = sortWrongEntries(filterWrongEntries(scoped, this.filter, this.questionType), this.sort);
+    this.scopeLabel = this.repo.currentWrongBookScopeLabel();
+    this.scopeCount = scoped.length;
+    this.notMastered = scoped.filter((entry: WrongQuestionEntry): boolean => entry.status !== WrongStatus.MASTERED).length;
+    this.filteredCount = filtered.length;
+    this.reviewCount = this.repo.wrongBookPracticeEntries(filtered, this.reciteMode).length;
+    this.refreshToday();
+    this.practiceEntries = filtered;
+    this.updateList(edited);
   }
 
-  private filteredEntries(): WrongQuestionEntry[] {
-    return sortWrongEntries(filterWrongEntries(this.scopedEntries(), this.filter, this.questionType), this.sort);
+  private updateList(edited?: WrongQuestionEntry): void {
+    const visible = this.tokens.length ? sortWrongEntries(this.repo.wrongBook.filter((entry: WrongQuestionEntry): boolean =>
+      matchesListQuestion(entry.question, this.tokens)), this.sort) : this.practiceEntries;
+    this.searchCount = this.tokens.length ? visible.length : -1;
+    this.rows.update(visible, edited);
   }
 
-  private notMasteredCount(): number {
-    let count = 0;
-    for (const entry of this.scopedEntries()) {
-      if (entry.status !== WrongStatus.MASTERED) {
-        count += 1;
-      }
+  private toggleRecite(): void {
+    this.reciteMode = !this.reciteMode;
+    this.reviewCount = this.repo.wrongBookPracticeEntries(this.practiceEntries, this.reciteMode).length;
+  }
+
+  private refreshToday(): void {
+    this.smartEnabled = this.repo.settings.wrongBookSmartReviewEnabled;
+    if (this.smartEnabled) {
+      this.today = this.repo.todaySmartReviewSummary();
     }
-    return count;
   }
 
   private bankCounts: Map<string, number> = new Map<string, number>();
@@ -81,7 +113,7 @@ struct WrongBookPage {
   }
 
   private startFilteredPractice(): void {
-    if (this.repo.startWrongBookPractice(this.filteredEntries(), this.reciteMode, '错题本',
+    if (this.repo.startWrongBookPractice(this.practiceEntries, this.reciteMode, '错题本',
       this.sort === WRONG_SORT_RANDOM, this.reciteMode)) {
       router.pushUrl({ url: 'pages/PracticePage' });
     }
@@ -100,12 +132,12 @@ struct WrongBookPage {
       (mode === WRONG_BOOK_SCOPE_BANK ? `题库「${name}」` :
       (mode === WRONG_BOOK_SCOPE_CURRENT_BANK ? `当前题库「${this.repo.activeBank()?.name ?? ''}」` : '全部题库'));
     this.getUIContext().showAlertDialog({
-      message: `确认清空${label}的 ${this.scopedEntries().length} 条错题？复习统计也会移除，无法撤销。`,
+      message: `确认清空${label}的 ${this.repo.wrongBookEntriesForScope().length} 条错题？复习统计也会移除，无法撤销。`,
       primaryButton: {
         value: mode === WRONG_BOOK_SCOPE_ALL_BANKS ? '清空全部' : '确认清空',
         action: (): void => {
           this.repo.clearWrongBookForScope();
-          this.tick += 1;
+          this.refresh();
         }
       },
       secondaryButton: { value: '取消', action: (): void => {} }
@@ -119,7 +151,7 @@ struct WrongBookPage {
         value: '确认移出',
         action: (): void => {
           this.repo.removeWrongQuestion(entry.bankId, entry.question.id);
-          this.tick += 1;
+          this.refresh(entry);
         }
       },
       secondaryButton: { value: '取消', action: (): void => {} }
@@ -134,7 +166,7 @@ struct WrongBookPage {
     this.expandedScopeGroups = this.isGroupExpanded(group)
       ? this.expandedScopeGroups.filter((name): boolean => name !== group)
       : this.expandedScopeGroups.concat([group]);
-    this.tick += 1;
+    this.sheetTick += 1;
   }
 
   build() {
@@ -149,8 +181,7 @@ struct WrongBookPage {
           .fontSize(20)
           .fontWeight(FontWeight.Bold)
         Blank()
-        // 引用 tick 使作用域切换时 header 范围标签随 parity 重建一起刷新
-        Text(this.tick >= 0 ? this.repo.currentWrongBookScopeLabel() : '')
+        Text(this.searchCount >= 0 ? '全部错题' : this.scopeLabel)
           .fontSize(13)
           .fontColor(this.themeColors().TEXT_SUB)
           .maxLines(1).constraintSize({ maxWidth: '50%' }).textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -158,21 +189,28 @@ struct WrongBookPage {
       .width('100%')
       .padding(16)
 
-      Scroll() {
-        Column() {
-          if (this.tick % 2 === 0) {
-            this.pageBody()
-          } else {
-            this.pageBody()
-          }
+      QuizListSearch({ resultCount: this.searchCount, onQuery: (query: string): void => {
+        this.tokens = searchTokens(query);
+        this.updateList();
+        this.listScroller.scrollEdge(Edge.Top);
+      } }).padding({ left: 16, right: 16 }).constraintSize({ maxWidth: 792 }).width('100%')
+      List({ space: 14, scroller: this.listScroller }) {
+        ListItem() {
+          this.listHeader()
         }
-        .width('100%')
-        .alignItems(HorizontalAlign.Center)
-        .padding({ left: 16, right: 16, bottom: 24 })
+        LazyForEach(this.rows, (entry: WrongQuestionEntry) => {
+          ListItem() {
+            this.wrongCard(entry)
+          }
+          .width('100%')
+        }, (entry: WrongQuestionEntry): string =>
+          JSON.stringify([entry.bankId, entry.question.id, entry.status, String(this.revision)]))
       }
       .layoutWeight(1)
-      .align(Alignment.Top)
+      .cachedCount(2)
       .scrollBar(BarState.Off)
+      .padding({ left: 16, right: 16, bottom: 24 })
+      .constraintSize({ maxWidth: 792 })
       .width('100%')
     }
     .width('100%')
@@ -186,9 +224,13 @@ struct WrongBookPage {
   }
 
   @Builder
-  pageBody() {
+  listHeader() {
     Column({ space: 14 }) {
-      if (this.scopedEntries().length === 0) {
+      if (this.searchCount >= 0) {
+        SearchPracticeHeader({ practiceCount: this.reviewCount, empty: this.searchCount === 0,
+          reciteMode: this.reciteMode, onToggle: (): void => this.toggleRecite(),
+          onPractice: (): void => this.startFilteredPractice() })
+      } else if (this.scopeCount === 0) {
         Column({ space: 12 }) {
           Text(this.repo.wrongBook.length === 0 ? '错题本还是空的' : '当前范围没有错题')
             .fontSize(16)
@@ -202,30 +244,26 @@ struct WrongBookPage {
         .borderRadius(14)
         .width('100%')
       } else {
-        this.summaryCard(this.repo.wrongBookPracticeEntries(this.filteredEntries(), this.reciteMode).length)
-        ForEach(this.filteredEntries(), (entry: WrongQuestionEntry) => {
-          this.wrongCard(entry)
-        }, (entry: WrongQuestionEntry): string => `${entry.bankId}#${entry.question.id}`)
-        if (this.filteredEntries().length === 0) {
+        this.summaryCard()
+        if (this.filteredCount === 0) {
           InfoNotice({ text: '当前筛选下没有错题。' })
         }
       }
     }
-    .constraintSize({ maxWidth: 760 })
     .width('100%')
   }
 
   @Builder
-  summaryCard(reviewCount: number) {
+  summaryCard() {
     Column({ space: 12 }) {
       Row({ space: 10 }) {
         Column({ space: 5 }) {
           Row({ space: 8 }) {
-            Text(`错题 ${this.scopedEntries().length} 条`)
+            Text(`错题 ${this.scopeCount} 条`)
               .fontSize(17)
               .fontWeight(FontWeight.Bold)
           }
-          Text(`未掌握 ${this.notMasteredCount()} · 已掌握 ${this.scopedEntries().length - this.notMasteredCount()}`)
+          Text(`未掌握 ${this.notMastered} · 已掌握 ${this.scopeCount - this.notMastered}`)
             .fontSize(13)
             .fontColor(this.themeColors().TEXT_SUB)
         }
@@ -236,7 +274,7 @@ struct WrongBookPage {
 
       Row({ space: 8 }) {
         Row() {
-          PillButton({ label: `范围：${this.repo.currentWrongBookScopeLabel()}`, primary: false, isEnabled: true, grow: false, onTap: (): void => {
+          PillButton({ label: `范围：${this.scopeLabel}`, primary: false, isEnabled: true, grow: false, onTap: (): void => {
             this.showScopeSheet = true;
           } })
         }
@@ -257,15 +295,15 @@ struct WrongBookPage {
       Flex({ wrap: FlexWrap.Wrap }) {
         SmallChip({ label: '未掌握', active: this.filter === WRONG_FILTER_NOT_MASTERED, onTap: (): void => {
           this.filter = WRONG_FILTER_NOT_MASTERED;
-          this.tick += 1;
+          this.refresh();
         } })
         SmallChip({ label: '已掌握', active: this.filter === WRONG_FILTER_MASTERED, onTap: (): void => {
           this.filter = WRONG_FILTER_MASTERED;
-          this.tick += 1;
+          this.refresh();
         } })
         SmallChip({ label: '全部', active: this.filter === WRONG_FILTER_ALL, onTap: (): void => {
           this.filter = WRONG_FILTER_ALL;
-          this.tick += 1;
+          this.refresh();
         } })
       }
       .width('100%')
@@ -278,7 +316,7 @@ struct WrongBookPage {
           SmallChip({ label: type === '' ? '全部题型' : TYPE_COMPACT_LABELS[type], active: this.questionType === type,
             onTap: (): void => {
               this.questionType = type;
-              this.tick += 1;
+              this.refresh();
             } })
         }, (type: string): string => `wrong-type-${type}`)
       }
@@ -290,31 +328,30 @@ struct WrongBookPage {
       Flex({ wrap: FlexWrap.Wrap }) {
         SmallChip({ label: '最近错', active: this.sort === WRONG_SORT_RECENT, onTap: (): void => {
           this.sort = WRONG_SORT_RECENT;
-          this.tick += 1;
+          this.refresh();
         } })
         SmallChip({ label: '错误次数', active: this.sort === WRONG_SORT_COUNT, onTap: (): void => {
           this.sort = WRONG_SORT_COUNT;
-          this.tick += 1;
+          this.refresh();
         } })
         SmallChip({ label: '掌握程度', active: this.sort === WRONG_SORT_MASTERY, onTap: (): void => {
           this.sort = WRONG_SORT_MASTERY;
-          this.tick += 1;
+          this.refresh();
         } })
         SmallChip({ label: '随机', active: this.sort === WRONG_SORT_RANDOM, onTap: (): void => {
           this.sort = WRONG_SORT_RANDOM;
-          this.tick += 1;
+          this.refresh();
         } })
       }
       .width('100%')
 
       SettingToggleRow({ title: '背题模式', subtitle: '直接看答案和解析', value: this.reciteMode, onToggle: (): void => {
-        this.reciteMode = !this.reciteMode;
-        this.tick += 1;
+        this.toggleRecite();
       } })
       Row({ space: 10 }) {
-        PillButton({ label: reviewCount > 0 ? `${this.reciteMode ? '背' : '刷'}当前筛选（${reviewCount} 题）`
+        PillButton({ label: this.reviewCount > 0 ? `${this.reciteMode ? '背' : '刷'}当前筛选（${this.reviewCount} 题）`
           : `当前筛选无可${this.reciteMode ? '背' : '刷'}题`,
-          primary: true, isEnabled: reviewCount > 0, grow: true, onTap: (): void => {
+          primary: true, isEnabled: this.reviewCount > 0, grow: true, onTap: (): void => {
             this.startFilteredPractice();
           } })
         PillButton({ label: '返回', primary: false, isEnabled: true, grow: true, onTap: (): void => {
@@ -323,7 +360,7 @@ struct WrongBookPage {
       }
       .width('100%')
 
-      if (reviewCount === 0 && !this.reciteMode) {
+      if (this.reviewCount === 0 && !this.reciteMode) {
         InfoNotice({ text: this.filter === WRONG_FILTER_MASTERED
           ? '已掌握题不会进入刷错题。需要复习时可先标为未掌握。' : '当前筛选下没有需要复习的错题。' })
       }
@@ -339,23 +376,23 @@ struct WrongBookPage {
   smartReviewSection() {
     Column({ space: 10 }) {
       SettingToggleRow({ title: '智能复习', subtitle: '按 1/3/7/15/30 天排期，到期题进入今日复习',
-        value: this.repo.settings.wrongBookSmartReviewEnabled, onToggle: (): void => {
-          this.repo.setWrongBookSmartReviewEnabled(!this.repo.settings.wrongBookSmartReviewEnabled);
-          this.tick += 1;
+        value: this.smartEnabled, onToggle: (): void => {
+          this.repo.setWrongBookSmartReviewEnabled(!this.smartEnabled);
+          this.refreshToday();
         } })
-      if (this.repo.settings.wrongBookSmartReviewEnabled) {
+      if (this.smartEnabled) {
         Divider().color(this.themeColors().BORDER)
         Text('今日复习')
           .fontSize(14)
           .fontWeight(FontWeight.Medium)
-        Text(`未掌握 ${this.repo.todaySmartReviewSummary().notMastered} · 已掌握回顾 ${this.repo.todaySmartReviewSummary().masteredReview}`)
+        Text(`未掌握 ${this.today.notMastered} · 已掌握回顾 ${this.today.masteredReview}`)
           .fontSize(13)
           .fontColor(this.themeColors().TEXT_SUB)
         Row() {
-          PillButton({ label: this.repo.todaySmartReviewSummary().total > 0
-            ? `开始今日复习（${this.repo.todaySmartReviewSummary().total} 题）` : '今日暂无到期',
-            primary: this.repo.todaySmartReviewSummary().total > 0,
-            isEnabled: this.repo.todaySmartReviewSummary().total > 0, grow: false, onTap: (): void => {
+          PillButton({ label: this.today.total > 0
+            ? `开始今日复习（${this.today.total} 题）` : '今日暂无到期',
+            primary: this.today.total > 0,
+            isEnabled: this.today.total > 0, grow: false, onTap: (): void => {
               this.startTodayReview();
             } })
         }
@@ -399,7 +436,7 @@ struct WrongBookPage {
           primary: entry.status !== WrongStatus.MASTERED, isEnabled: true, grow: true, onTap: (): void => {
             this.repo.markWrongQuestionMastered(entry.bankId, entry.question.id,
               entry.status !== WrongStatus.MASTERED);
-            this.tick += 1;
+            this.refresh(entry);
           } })
         PillButton({ label: '移出', primary: false, isEnabled: true, grow: true, onTap: (): void => {
           this.confirmRemove(entry);
@@ -430,7 +467,7 @@ struct WrongBookPage {
         .padding({ top: 8 })
       Scroll() {
         Column({ space: 4 }) {
-          if (this.tick % 2 === 0) {
+          if (this.sheetTick % 2 === 0) {
             this.scopeSheetBody()
           } else {
             this.scopeSheetBody()
@@ -462,14 +499,14 @@ struct WrongBookPage {
           this.repo.settings.wrongBookScopeMode === WRONG_BOOK_SCOPE_CURRENT_BANK, (): void => {
             this.repo.setWrongBookScopeMode(WRONG_BOOK_SCOPE_CURRENT_BANK, '');
             this.showScopeSheet = false;
-            this.tick += 1;
+            this.refresh();
           })
       }
       this.scopeRow('全部题库', `${this.repo.wrongBook.length} 题`,
         this.repo.settings.wrongBookScopeMode === WRONG_BOOK_SCOPE_ALL_BANKS, (): void => {
           this.repo.setWrongBookScopeMode(WRONG_BOOK_SCOPE_ALL_BANKS, '');
           this.showScopeSheet = false;
-          this.tick += 1;
+          this.refresh();
         })
       ForEach(this.scopeGroups(), (group: BankGroup) => {
         Column({ space: 4 }) {
@@ -488,7 +525,7 @@ struct WrongBookPage {
               this.repo.settings.wrongBookScopeGroupName === group.name, (): void => {
                 this.repo.setWrongBookScopeMode(WRONG_BOOK_SCOPE_GROUP, group.name);
                 this.showScopeSheet = false;
-                this.tick += 1;
+                this.refresh();
               })
           }
           .width('100%')
@@ -500,7 +537,7 @@ struct WrongBookPage {
                   this.repo.settings.wrongBookScopeBankId === bank.id, (): void => {
                     this.repo.setWrongBookScopeMode(WRONG_BOOK_SCOPE_BANK, bank.id);
                     this.showScopeSheet = false;
-                    this.tick += 1;
+                    this.refresh();
                   })
               }
               .padding({ left: 34 })

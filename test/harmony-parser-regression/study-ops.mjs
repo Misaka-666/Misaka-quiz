@@ -5,7 +5,8 @@ import assert from 'node:assert/strict';
 const base = '../../apps/harmony/entry/src/main/ets';
 const { Question, QuestionType, Option, QuizBank, WrongQuestionEntry, WrongStatus, DEFAULT_BANK_GROUP_NAME } =
   await import(new URL(`${base}/domain/Models.ts`, import.meta.url));
-const { searchQuestions, resolveSearchScope, SEARCH_SCOPE_ACTIVE, SEARCH_SCOPE_ALL } =
+const { searchQuestions, resolveSearchScope, SEARCH_SCOPE_ACTIVE, SEARCH_SCOPE_ALL,
+  matchingBanks, matchesListQuestion, searchTokens } =
   await import(new URL(`${base}/state/QuestionSearch.ts`, import.meta.url));
 const {
   filterWrongEntriesByScope, filterWrongEntries, wrongBookScopeLabel, isWrongEntryDueForSmartReview,
@@ -56,6 +57,24 @@ const banks = [bank1, bank2];
 }
 
 // ---------- 搜索：字段命中 / AND / 标点归一 / 空关键字 ----------
+{
+  assert.deepEqual(matchingBanks(banks, '分组x c2'), [bank2]);
+  assert.deepEqual(matchingBanks(banks, '未分组'), [bank1]);
+  assert.deepEqual(matchingBanks(banks, '箭头'), []);
+  assert.equal(matchingBanks(banks, '   '), banks);
+  const item = q('find', '模型（TCP）', [new Option('A', 'Syn', '选项说明')], ['ABC'], '总解析');
+  item.blankAnswers = [['别名', '备用答案']];
+  const matches = query => matchesListQuestion(item, searchTokens(query), 26);
+  assert.ok(matches('26 模型(tcp) SYN aBc 备用答案 总解析 选项说明'));
+  item.number = '0017';
+  assert.ok(matches('0017    tcp TCP'));
+  assert.ok(!matches('26'));
+  assert.ok(!matches('tcp 不存在'));
+  assert.ok(matches('  '));
+  const single = new QuizBank('only', '样本');
+  single.questions = [item];
+  assert.equal(searchQuestions([single], null, '0017', SEARCH_SCOPE_ALL).length, 0, '旧跨库搜索仍限定原四字段');
+}
 let rs = searchQuestions(banks, 'b1', '箭头', SEARCH_SCOPE_ACTIVE);
 assert.equal(rs.length, 1, '当前库命中题干');
 assert.equal(rs[0].bankId, 'b1');

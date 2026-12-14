@@ -1,4 +1,3 @@
-import { PracticeContinuation } from '../state/PracticeContinuation';
 /*
  * Copyright (c) 2026 Huawei Device Co., Ltd.
  * Licensed under the Apache License, Version 2.0 (the "License");
@@ -14,7 +13,7 @@ import { PracticeContinuation } from '../state/PracticeContinuation';
  * limitations under the License.
  */
 
-import { AbilityConstant, ConfigurationConstant, UIAbility, Want } from '@kit.AbilityKit';
+import { ConfigurationConstant, UIAbility, Want } from '@kit.AbilityKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { router, UIContext, window } from '@kit.ArkUI';
 import { QuizRepository } from '../state/QuizRepository';
@@ -28,34 +27,28 @@ import {
 const DOMAIN = 0x0000;
 
 export default class EntryAbility extends UIAbility {
-  private restoring: boolean = false;
   private shareRequest: number = 0;
   private pendingShare: SharedQuestionImport | null = null;
   private shareContext: UIContext | null = null;
   private openingShare: boolean = false;
 
-  onCreate(want: Want, launchParam: AbilityConstant.LaunchParam): void {
+  onCreate(want: Want): void {
     try {
       this.context.getApplicationContext().setColorMode(ConfigurationConstant.ColorMode.COLOR_MODE_NOT_SET);
     } catch (err) {
       hilog.error(DOMAIN, 'testTag', 'Failed to set colorMode. Cause: %{public}s', JSON.stringify(err));
     }
     QuizRepository.getInstance().init(this.context);
-    PracticeContinuation.init(this.context).setAvailable(false);
     setSharePageReadyListener((context: UIContext): void => {
       this.shareContext = context;
       void this.showShare();
     });
-    this.handleLaunch(want, launchParam);
+    this.handleLaunch(want);
     hilog.info(DOMAIN, 'testTag', '%{public}s', 'Ability onCreate');
   }
 
-  private handleLaunch(want: Want, param: AbilityConstant.LaunchParam): void {
-    if (param.launchReason === AbilityConstant.LaunchReason.CONTINUATION) {
-      this.restoring = true;
-      PracticeContinuation.init(this.context).stage(want);
-      this.context.restoreWindowStage(new LocalStorage());
-    } else if (want.action === SHARE_FILE_ACTION) {
+  private handleLaunch(want: Want): void {
+    if (want.action === SHARE_FILE_ACTION) {
       void this.receiveShare(want);
     }
   }
@@ -101,16 +94,8 @@ export default class EntryAbility extends UIAbility {
     }
   }
 
-  onNewWant(want: Want, param: AbilityConstant.LaunchParam): void {
-    this.handleLaunch(want, param);
-  }
-
-  onContinue(params: Record<string, Object>): Promise<AbilityConstant.OnContinueResult> {
-    return PracticeContinuation.init(this.context).send(params);
-  }
-
-  onWindowStageRestore(windowStage: window.WindowStage): void {
-    this.onWindowStageCreate(windowStage);
+  onNewWant(want: Want): void {
+    this.handleLaunch(want);
   }
 
   onDestroy(): void {
@@ -118,7 +103,6 @@ export default class EntryAbility extends UIAbility {
     this.pendingShare = null;
     stageSharedQuestionImport(null);
     setSharePageReadyListener();
-    PracticeContinuation.get()?.cancel();
     hilog.info(DOMAIN, 'testTag', '%{public}s', 'Ability onDestroy');
   }
 
@@ -129,13 +113,12 @@ export default class EntryAbility extends UIAbility {
     // preferences 是异步打开的：先就绪并回灌设置，再加载首页——
     // 保证首帧即为已存色模式（不闪浅色），开屏浮层决策也读到真实设置
     const loadMainPage = (): void => {
-      windowStage.loadContent(this.restoring ? 'pages/ContinuationPage' : 'pages/Index', (err) => {
+      windowStage.loadContent('pages/Index', (err) => {
         if (err.code) {
           hilog.error(DOMAIN, 'testTag', 'Failed to load the content. Cause: %{public}s', JSON.stringify(err));
           return;
         }
         void applyAppWindowColors(this.context, QuizRepository.getInstance().settings.themeMode);
-        if (this.restoring) { this.restoring = false; PracticeContinuation.get()?.receive(); }
         hilog.info(DOMAIN, 'testTag', 'Succeeded in loading the content.');
       });
     };

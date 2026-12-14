@@ -6,6 +6,10 @@ import { common } from '@kit.AbilityKit';
 import { picker } from '@kit.CoreFileKit';
 import { util } from '@kit.ArkTS';
 import { QuizRepository } from '../state/QuizRepository';
+import { matchesListQuestion, searchTokens } from '../state/QuestionSearch';
+import { questionKeyOf } from '../state/WrongBookOps';
+import { QuizListSearch } from './common/QuizListSearch';
+import { ReviewListSource } from './common/ReviewListSource';
 import { Question, QuizBank, QuestionType, QuestionImage, Option } from '../domain/Models';
 import { resolveJudgeOption } from '../importer/model/JudgeAnswer';
 import type { HandbookQuestion } from '../importer/HandbookIndex';
@@ -33,7 +37,11 @@ struct BankDetailPage {
   @State bankId: string = '';
   @State previewIndex: number = -1;
   @State showPreview: boolean = false;
-  @State onlySlashed: boolean = false;
+  private indices: ReviewListSource<number> = new ReviewListSource<number>();
+  private listScroller: Scroller = new Scroller();
+  private tokens: string[] = [];
+  @State searchCount: number = -1;
+  @State slashed: Question[] = [];
   @State showHandbookPreview: boolean = false;
   @State handbookSummary: string = '';
   @State canMergeHandbook: boolean = false;
@@ -44,12 +52,24 @@ struct BankDetailPage {
     return this.repo.banks.find((item): boolean => item.id === this.bankId) ?? null;
   }
 
-  private slashedOfBank(): Question[] {
+  private refreshQuestions(): void {
     const bank = this.bank();
-    if (bank === null) {
-      return [];
+    if (!bank) { return; }
+    const indices: number[] = [];
+    const slashed: Question[] = [];
+    const slashedKeys = new Set<string>();
+    for (const entry of this.repo.slashedQuestions) {
+      if (entry.bankId === bank.id) { slashedKeys.add(entry.questionKey); }
     }
-    return bank.questions.filter((question: Question): boolean => this.repo.isQuestionSlashed(bank.id, question));
+    for (let i = 0; i < bank.questions.length; i++) {
+      const question = bank.questions[i];
+      if (!matchesListQuestion(question, this.tokens, i + 1)) { continue; }
+      indices.push(i);
+      if (slashedKeys.size > 0 && slashedKeys.has(questionKeyOf(question))) { slashed.push(question); }
+    }
+    this.searchCount = this.tokens.length ? indices.length : -1;
+    this.indices.update(indices);
+    this.slashed = slashed;
   }
 
   aboutToAppear(): void {
@@ -57,6 +77,7 @@ struct BankDetailPage {
     if (params !== null && params !== undefined && typeof params['bankId'] === 'string') {
       this.bankId = params['bankId'];
     }
+    this.refreshQuestions();
   }
 
   aboutToDisappear(): void {
@@ -163,9 +184,14 @@ struct BankDetailPage {
       .width('100%')
       .padding(16)
 
-      Scroll() {
-        Column({ space: 10 }) {
-          if (this.bank() !== null) {
+      QuizListSearch({ resultCount: this.searchCount, onQuery: (query: string): void => {
+        this.tokens = searchTokens(query);
+        this.refreshQuestions();
+        this.listScroller.scrollEdge(Edge.Top);
+      } }).padding({ left: 16, right: 16 })
+      List({ space: 10, scroller: this.listScroller }) {
+        if (this.bank() !== null && this.searchCount < 0) {
+          ListItem() {
             Row() {
               PillButton({ label: '合并手册做题记录', primary: false, onTap: (): void => {
                 this.pickHandbookArchive();
@@ -178,17 +204,31 @@ struct BankDetailPage {
             })
           }
           if (this.handbookStatus.length > 0) {
-            InfoNotice({ text: this.handbookStatus, warning: this.handbookWarning })
+            ListItem() { InfoNotice({ text: this.handbookStatus, warning: this.handbookWarning }) }
           }
-          if (this.tick % 2 === 0) {
-            this.detailBody()
-          } else {
-            this.detailBody()
+          ListItem() {
+            InfoNotice({ text: `${this.bank()?.questions.length ?? 0} 题  分组「${this.bank()?.groupName ?? ''}」` +
+              (this.slashed.length > 0 ? `  已斩 ${this.slashed.length} 题` : ''), warning: false })
           }
+        } else if (this.searchCount === 0) {
+          ListItem() { InfoNotice({ text: '没有找到相关题目' }) }
         }
-        .padding({ left: 16, right: 16, bottom: 24 })
-        .width('100%')
+        LazyForEach(this.indices, (original: number) => {
+          ListItem() {
+            this.questionRow((this.bank() as QuizBank).questions[original], original)
+          }
+        }, (original: number): string => (this.bank() as QuizBank).questions[original].id)
+        if (this.slashed.length > 0) {
+          ListItem() {
+            Text('已斩题目（可恢复）').fontSize(14).fontWeight(FontWeight.Medium).margin({ top: 8 })
+          }
+          ForEach(this.slashed, (question: Question) => {
+            ListItem() { this.slashedRow(question) }
+          }, (question: Question): string => `slashed-${question.id}`)
+        }
       }
+      .padding({ left: 16, right: 16, bottom: 24 })
+      .width('100%')
       .layoutWeight(1)
     }
     .width('100%')
@@ -239,29 +279,9 @@ struct BankDetailPage {
   }
 
   @Builder
-  detailBody() {
-    InfoNotice({ text: `${this.bank()?.questions.length ?? 0} 题 · 分组「${this.bank()?.groupName ?? ''}」` +
-      (this.slashedOfBank().length > 0 ? ` · 已斩 ${this.slashedOfBank().length} 题` : ''), warning: false })
-
-    ForEach(this.bank()?.questions ?? [], (question: Question, index: number) => {
-      this.questionRow(question, index)
-    }, (question: Question): string => question.id)
-
-    if (this.slashedOfBank().length > 0) {
-      Text('已斩题目（可恢复）')
-        .fontSize(14)
-        .fontWeight(FontWeight.Medium)
-        .margin({ top: 8 })
-      ForEach(this.slashedOfBank(), (question: Question, index: number) => {
-        this.slashedRow(question, index)
-      }, (question: Question): string => `slashed-${question.id}`)
-    }
-  }
-
-  @Builder
   questionRow(question: Question, index: number) {
     Row({ space: 10 }) {
-      Text(`${index + 1}`)
+      Text(question.number.trim() || String(index + 1))
         .fontSize(13)
         .fontColor(this.themeColors().TEXT_SUB)
         .width(32)
@@ -281,13 +301,14 @@ struct BankDetailPage {
     .borderRadius(12)
     .width('100%')
     .onClick((): void => {
+      this.getUIContext().getFocusController().clearFocus();
       this.previewIndex = index;
       this.showPreview = true;
     })
   }
 
   @Builder
-  slashedRow(question: Question, _index: number) {
+  slashedRow(question: Question) {
     Row({ space: 10 }) {
       Text(question.question)
         .fontSize(13)
@@ -299,7 +320,7 @@ struct BankDetailPage {
         const bank = this.bank();
         if (bank !== null) {
           this.repo.restoreSlashed(bank.id, question);
-          this.tick += 1;
+          this.refreshQuestions();
         }
       } })
     }

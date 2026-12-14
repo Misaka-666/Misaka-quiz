@@ -6,6 +6,8 @@ import { router } from '@kit.ArkUI';
 import { common } from '@kit.AbilityKit';
 import { QuizRepository } from '../state/QuizRepository';
 import { BankGroup, bankGroups } from '../state/BankGroups';
+import { matchingBanks } from '../state/QuestionSearch';
+import { QuizListSearch } from './common/QuizListSearch';
 import { BankGroupPicker } from './common/BankGroupPicker';
 import { QuizBank, DEFAULT_BANK_GROUP_NAME } from '../domain/Models';
 import { AiConnection } from '../ai/AiProfiles';
@@ -47,6 +49,10 @@ struct BankListPage {
   }
   private repo: QuizRepository = QuizRepository.getInstance();
   @State tick: number = 0;
+  @State searchCount: number = -1;
+  private searchText: string = '';
+  private visibleBanks: QuizBank[] = [];
+  private listScroller: Scroller = new Scroller();
   @State renamingBankId: string = '';
   @State renameText: string = '';
   @State showRename: boolean = false;
@@ -64,6 +70,18 @@ struct BankListPage {
   @State aiStreamBankId: string = '';
   @State aiReasoningPreview: string = '';
   @State aiErrorText: string = '';
+
+  private refreshBanks(query: string = this.searchText): void {
+    if (this.searchText !== query) { this.listScroller.scrollEdge(Edge.Top); }
+    this.searchText = query;
+    this.visibleBanks = matchingBanks(this.repo.banks, query);
+    this.searchCount = query ? this.visibleBanks.length : -1;
+    this.tick += 1;
+  }
+
+  onPageShow(): void {
+    this.refreshBanks();
+  }
 
   private context(): common.UIAbilityContext {
     return this.getUIContext().getHostContext() as common.UIAbilityContext;
@@ -86,7 +104,7 @@ struct BankListPage {
     this.selecting = false;
     this.selectedIds = [];
     this.collapsed = this.collapsed.filter((name: string): boolean => name !== target && name !== this.renameGroup);
-    this.tick += 1;
+    this.refreshBanks();
   }
 
   private dissolve(group: BankGroup): void {
@@ -274,7 +292,7 @@ struct BankListPage {
           .fontSize(20)
           .fontWeight(FontWeight.Bold)
         Blank()
-        Text('搜索')
+        Text('搜题')
           .fontSize(14)
           .fontColor(this.themeColors().PRIMARY)
           .padding({ left: 10, right: 10, top: 4, bottom: 4 })
@@ -299,6 +317,9 @@ struct BankListPage {
         dragBar: true
       })
 
+      QuizListSearch({ banks: true, resultCount: this.searchCount, onQuery: (query: string): void => {
+        this.refreshBanks(query);
+      } }).padding({ left: 16, right: 16 })
       if (this.repo.banks.length > 0 && this.tick >= 0) {
         Row({ space: 10 }) {
           Text(this.selecting ? `已选 ${this.selectedIds.length} 库` : (this.tick >= 0 ? `共 ${this.repo.banks.length} 库` : ''))
@@ -315,7 +336,7 @@ struct BankListPage {
             })
         }.width('100%').padding({ left: 16, right: 16, bottom: 6 })
       }
-      Scroll() {
+      Scroll(this.listScroller) {
         Column({ space: 14 }) {
           if (this.tick % 2 === 0) {
             this.listBody()
@@ -345,18 +366,22 @@ struct BankListPage {
 
   @Builder
   listBody() {
-    if (this.repo.banks.length === 0) {
+    if (this.searchCount === 0) {
+      Text('没有找到相关题库').fontSize(14).fontColor(this.themeColors().TEXT_SUB).padding(20)
+    } else if (this.repo.banks.length === 0) {
       Text('还没有题库，去「导入」页导入或添加内置题库。')
         .fontSize(14)
         .fontColor(this.themeColors().TEXT_SUB)
         .padding(20)
     }
-    ForEach(bankGroups(this.repo.banks), (group: BankGroup) => {
+    ForEach(bankGroups(this.visibleBanks), (group: BankGroup) => {
       Column({ space: 8 }) {
         Row({ space: 8 }) {
           Row({ space: 8 }) {
-            Text(this.collapsed.includes(group.name) ? '▸' : '▾')
-              .fontSize(16).fontColor(this.themeColors().TEXT_SUB)
+            if (this.searchCount < 0) {
+              Text(this.collapsed.includes(group.name) ? '▸' : '▾')
+                .fontSize(16).fontColor(this.themeColors().TEXT_SUB)
+            }
             Column({ space: 4 }) {
               Text(group.name)
                 .fontSize(16).fontWeight(FontWeight.Medium).fontColor(this.themeColors().TEXT)
@@ -365,10 +390,11 @@ struct BankListPage {
             }.alignItems(HorizontalAlign.Start).layoutWeight(1)
           }.layoutWeight(1).padding({ top: 6, bottom: 6 })
           .onClick((): void => {
+            if (this.searchCount >= 0) { return; }
             this.collapsed = this.collapsed.includes(group.name) ?
               this.collapsed.filter((name: string): boolean => name !== group.name) : this.collapsed.concat([group.name]);
           })
-          if (!this.selecting) {
+          if (!this.selecting && this.searchCount < 0) {
             Text('整组练习').fontSize(15).fontColor(this.themeColors().PRIMARY).padding(8)
               .onClick((): void => {
                 if (this.repo.setPracticeScope('GROUP', group.name)) {
@@ -388,7 +414,7 @@ struct BankListPage {
             }
           }
         }.width('100%')
-        if (!this.collapsed.includes(group.name)) {
+        if (this.searchCount >= 0 || !this.collapsed.includes(group.name)) {
           ForEach(group.banks, (bank: QuizBank) => {
             this.bankCard(bank)
           }, (bank: QuizBank): string => bank.id)
@@ -459,7 +485,7 @@ struct BankListPage {
                 action: (): void => {
                   this.repo.deleteBank(bank.id);
                   AiSingleQuestionCache.clearBank(this.context().filesDir, bank.id);
-                  this.tick += 1;
+                  this.refreshBanks();
                 }
               },
               secondaryButton: { value: '取消', action: (): void => {} }
@@ -493,7 +519,7 @@ struct BankListPage {
             this.repo.renameBank(this.renamingBankId, this.renameText.trim());
           }
           this.showRename = false;
-          this.tick += 1;
+          this.refreshBanks();
         } })
       }
     }

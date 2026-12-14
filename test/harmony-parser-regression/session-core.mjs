@@ -645,21 +645,54 @@ console.log('session-core self-check: ALL PASS');
 // 收藏和错题使用当前筛选。题序和背题模式在第一次保存时就进入会话快照。
 {
   const favoritePage = readFileSync(new URL(`${base}/pages/FavoritePage.ets`, import.meta.url), 'utf8');
+  const source = readFileSync(new URL(`${base}/pages/common/ReviewListSource.ets`, import.meta.url), 'utf8');
+  const ReviewListSource = new Function(stripTypeScriptTypes(source.replace('export class', 'class')) +
+    '\nreturn ReviewListSource;')();
+  const rows = new ReviewListSource();
+  const notifications = [];
+  const watcher = {
+    onDataReloaded: () => notifications.push('reload'),
+    onDataDelete: i => notifications.push('delete:' + i),
+    onDataChange: i => notifications.push('change:' + i)
+  };
+  rows.registerDataChangeListener(watcher);
+  rows.registerDataChangeListener(watcher);
+  const large = Array.from({ length: 1000 }, (_, id) => ({ id }));
+  rows.update(large);
+  assert.equal(rows.totalCount(), 1000);
+  assert.equal(rows.getData(999), large[999]);
+  const revised = large.with(50, { id: 50, mastered: true });
+  rows.update(revised, large[50]);
+  rows.update(revised.toSpliced(50, 1), revised[50]);
+  assert.equal(rows.getData(50), large[51]);
+  rows.update(rows.entries.toReversed(), large[51]);
+  rows.unregisterDataChangeListener(watcher);
+  rows.update([]);
+  assert.deepEqual(notifications, ['reload', 'change:50', 'delete:50', 'reload']);
   const repository = readFileSync(new URL(`${base}/state/QuizRepository.ets`, import.meta.url), 'utf8');
+  const refresh = favoritePage.slice(favoritePage.indexOf('  private refresh('), favoritePage.indexOf('  private favorites('));
+  const { searchTokens, matchesListQuestion } = await import(new URL(`${base}/state/QuestionSearch.ts`, import.meta.url));
+  const { filterWrongEntries, sortWrongEntries } = await import(new URL(`${base}/state/WrongBookOps.ts`, import.meta.url));
+  const wrongPage = readFileSync(new URL(`${base}/pages/WrongBookPage.ets`, import.meta.url), 'utf8');
+  const wrongRefresh = wrongPage.slice(wrongPage.indexOf('  private refresh('), wrongPage.indexOf('  private bankCounts'));
+  const wrongPractice = wrongPage.slice(wrongPage.indexOf('  private startFilteredPractice('), wrongPage.indexOf('  private startTodayReview('));
   const filter = favoritePage.slice(favoritePage.indexOf('  private filtered('), favoritePage.indexOf('  private filterLabel('));
   const start = favoritePage.slice(favoritePage.indexOf('  private startPractice('), favoritePage.indexOf('  private isGroupExpanded('));
   const wrongStart = repository.slice(repository.indexOf('  wrongBookPracticeEntries('), repository.indexOf('  removeFavoriteQuestion('));
   const favoriteStart = repository.slice(repository.indexOf('  startFavoritePractice('), repository.indexOf('  findStudyRecord('));
   const sourceStart = repository.slice(repository.indexOf('  private startSourceEntryPractice('), repository.indexOf('  importWebBankJson('));
   const harness = stripTypeScriptTypes(`
-    class FavoritePageHarness { ${filter} ${start} }
+    class FavoritePageHarness { ${refresh} ${filter} ${start} }
+    class WrongPageHarness { ${wrongRefresh} ${wrongPractice} }
     class SourceRepositoryHarness { ${wrongStart} ${favoriteStart} ${sourceStart} }
   `);
   let opens = 0;
-  const [FavoritePageHarness, SourceRepositoryHarness] = new Function(
+  const [FavoritePageHarness, SourceRepositoryHarness, WrongPageHarness] = new Function(
+    'matchesListQuestion', 'filterWrongEntries', 'sortWrongEntries', 'WRONG_SORT_RANDOM',
     'PracticeQuestionSource', 'ALL_QUESTION_TYPES', 'PRACTICE_MODE_INSTANT', 'WrongStatus', 'router',
-    `${harness}; return [FavoritePageHarness, SourceRepositoryHarness];`
-  )(PracticeQuestionSource, ALL_QUESTION_TYPES, PRACTICE_MODE_INSTANT, WrongStatus, { pushUrl: () => { opens += 1; } });
+    `${harness}; return [FavoritePageHarness, SourceRepositoryHarness, WrongPageHarness];`
+  )(matchesListQuestion, filterWrongEntries, sortWrongEntries, 'random',
+    PracticeQuestionSource, ALL_QUESTION_TYPES, PRACTICE_MODE_INSTANT, WrongStatus, { pushUrl: () => { opens += 1; } });
   const h = new FakeHost(bank);
   const practice = new PracticeSessionCore(h);
   const repo = new SourceRepositoryHarness();
@@ -670,7 +703,7 @@ console.log('session-core self-check: ALL PASS');
   entries.push(new FavoriteQuestionEntry('b2', '另一个题库', bank.questions[0], FIXED_NOW));
   const favorite = new FavoritePageHarness();
   Object.assign(favorite, {
-    repo, favorites: () => entries, groupNameOf: (entry) => repo.groupNameOfBank(entry.bankId),
+    repo, rows, tokens: [], favorites: () => entries, groupNameOf: (entry) => repo.groupNameOfBank(entry.bankId),
     favBankFilter: null, favGroupFilter: null, questionType: '', randomize: false, reciteMode: false
   });
   assert.deepEqual(favorite.filtered(), entries, '全部题型保留填空和简答');
@@ -679,12 +712,22 @@ console.log('session-core self-check: ALL PASS');
   assert.deepEqual(favorite.filtered(), [entries.at(-1)]);
   favorite.favBankFilter = null;
   favorite.favGroupFilter = '甲组';
+  favorite.refresh();
+  assert.equal(favorite.filteredCount, 3);
+  entries.at(-1).question = new Question('q1', QuestionType.MULTIPLE, '跨分组独有题');
+  favorite.tokens = searchTokens('跨分组');
+  favorite.updateList();
+  assert.deepEqual(rows.entries, [entries.at(-1)]);
+  assert.equal(favorite.filteredCount, 3);
   favorite.startPractice();
   assert.deepEqual(practice.questions.map(q => q.id), ['q1', 'q2', 'q3']);
   assert.equal(practice.sourceLabel, '收藏夹');
   assert.equal(practice.reciteMode, false);
   favorite.randomize = true;
   favorite.reciteMode = true;
+  favorite.tokens = searchTokens('没有任何结果');
+  favorite.updateList();
+  assert.equal(favorite.searchCount, 0);
   let stored;
   h.checkpoint = () => { stored = JSON.parse(JSON.stringify(practice.snapshot())); };
   const random = Math.random;
@@ -700,8 +743,35 @@ console.log('session-core self-check: ALL PASS');
   assert.deepEqual(restored.questions.map(q => q.id), ['q2', 'q3', 'q1']);
   assert.equal(repo.settings.practiceReciteModeEnabled, false);
   favorite.questionType = QuestionType.JUDGE;
+  favorite.refresh();
   favorite.startPractice();
   assert.equal(opens, 2, '无匹配题时不进入练习');
+
+  const outside = { ...entries.at(-1), status: WrongStatus.MASTERED };
+  const inside = { ...entries[0], status: WrongStatus.NOT_MASTERED };
+  let started;
+  const wrong = Object.assign(new WrongPageHarness(), {
+    rows, tokens: searchTokens('跨分组'), sort: 'recent_wrong', filter: 'not_mastered',
+    questionType: QuestionType.SINGLE, reciteMode: false,
+    repo: {
+      settings: {}, wrongBook: [inside, outside], wrongBookEntriesForScope: () => [inside],
+      currentWrongBookScopeLabel: () => '甲组', wrongBookPracticeEntries: list => list,
+      startWrongBookPractice: list => { started = list; return false; }
+    }
+  });
+  wrong.refresh();
+  assert.deepEqual(rows.entries, [outside], '跨分组、题型、掌握状态搜错题');
+  wrong.startFilteredPractice();
+  assert.deepEqual(started, [inside]);
+  wrong.tokens = searchTokens('零命中');
+  wrong.updateList();
+  wrong.toggleRecite();
+  assert.equal(wrong.reviewCount, 1);
+  wrong.startFilteredPractice();
+  assert.deepEqual(started, [inside]);
+  wrong.tokens = [];
+  wrong.updateList();
+  assert.deepEqual(rows.entries, [inside]);
 
   const mastered = { bankId: bank.id, bankName: bank.name, question: bank.questions[0], status: WrongStatus.MASTERED };
   repo.banks = [bank];

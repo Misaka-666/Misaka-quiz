@@ -31,10 +31,16 @@ export class NoteRow {
   entry: PendingNoteEntry;
   bankName: string;
   question: Question;
-  constructor(entry: PendingNoteEntry, bankName: string, question: Question) {
+  bankPosition: number;
+  constructor(entry: PendingNoteEntry, bankName: string, question: Question, bankPosition: number) {
     this.entry = entry;
     this.bankName = bankName;
     this.question = question;
+    this.bankPosition = bankPosition;
+  }
+
+  title(): string {
+    return `${this.question.number.trim() || this.bankPosition}. ${this.question.question || '（无题干）'}`;
   }
 }
 
@@ -54,10 +60,11 @@ export function noteRows(notes: PendingNoteEntry[], banks: QuizBank[]): NoteRow[
   for (const bank of banks) {
     const group = wanted.get(bank.id);
     if (!group) { continue; }
-    for (const q of bank.questions) {
+    for (let i = 0; i < bank.questions.length; i++) {
+      const q = bank.questions[i];
       const entry = group.get(q.id);
       if (entry) {
-        rows.push(new NoteRow(entry, bank.name, q));
+        rows.push(new NoteRow(entry, bank.name, q, i + 1));
         group.delete(q.id);
         if (!group.size) { break; }
       }

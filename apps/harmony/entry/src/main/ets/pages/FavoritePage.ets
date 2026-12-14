@@ -2,6 +2,9 @@
  * 收藏夹：按分组、题库和题型筛选，可按列表顺序或随机练习。
  */
 import { BankGroup, bankGroups } from '../state/BankGroups';
+import { ReviewListSource } from './common/ReviewListSource';
+import { QuizListSearch, SearchPracticeHeader } from './common/QuizListSearch';
+import { matchesListQuestion, searchTokens } from '../state/QuestionSearch';
 import { router } from '@kit.ArkUI';
 import { QuizRepository } from '../state/QuizRepository';
 import { ALL_QUESTION_TYPES } from '../state/PracticeSessionCore';
@@ -24,7 +27,14 @@ struct FavoritePage {
     return MisakaColors.forMode(this.themeMode);
   }
   private repo: QuizRepository = QuizRepository.getInstance();
-  @State tick: number = 0;
+  private rows: ReviewListSource<FavoriteQuestionEntry> = new ReviewListSource<FavoriteQuestionEntry>();
+  private practiceEntries: FavoriteQuestionEntry[] = [];
+  private listScroller: Scroller = new Scroller();
+  private tokens: string[] = [];
+  @State searchCount: number = -1;
+  private revision: number = 0;
+  @State filteredCount: number = 0;
+  @State sheetTick: number = 0;
   @State favGroupFilter: string | null = null;
   @State favBankFilter: string | null = null;
   @State questionType: string = '';
@@ -34,7 +44,26 @@ struct FavoritePage {
   @State expandedGroups: string[] = [];
 
   onPageShow(): void {
-    this.tick += 1;
+    // 从练习返回时，同一题的作答或题干可能已经改变。
+    this.revision++;
+    this.refresh();
+  }
+
+  @State favoriteCount: number = 0;
+
+  private refresh(edited?: FavoriteQuestionEntry): void {
+    const filtered = this.filtered();
+    this.favoriteCount = this.favorites().length;
+    this.filteredCount = filtered.length;
+    this.practiceEntries = filtered;
+    this.updateList(edited);
+  }
+
+  private updateList(edited?: FavoriteQuestionEntry): void {
+    const visible = this.tokens.length ? this.favorites().filter((entry: FavoriteQuestionEntry): boolean =>
+      matchesListQuestion(entry.question, this.tokens)) : this.practiceEntries;
+    this.searchCount = this.tokens.length ? visible.length : -1;
+    this.rows.update(visible, edited);
   }
 
   private favorites(): FavoriteQuestionEntry[] {
@@ -91,7 +120,7 @@ struct FavoritePage {
   }
 
   private startPractice(): void {
-    if (this.repo.startFavoritePractice(this.filtered(), this.randomize, this.reciteMode)) {
+    if (this.repo.startFavoritePractice(this.practiceEntries, this.randomize, this.reciteMode)) {
       router.pushUrl({ url: 'pages/PracticePage' });
     }
   }
@@ -104,7 +133,7 @@ struct FavoritePage {
     this.expandedGroups = this.isGroupExpanded(group)
       ? this.expandedGroups.filter((name): boolean => name !== group)
       : this.expandedGroups.concat([group]);
-    this.tick += 1;
+    this.sheetTick += 1;
   }
 
   build() {
@@ -119,29 +148,35 @@ struct FavoritePage {
           .fontSize(20)
           .fontWeight(FontWeight.Bold)
         Blank()
-        // 引用 tick 使仓库计数变更（取消收藏）时随 parity 重建一起刷新
-        Text(this.tick >= 0 ? `共 ${this.repo.favoriteQuestions.length} 题` : '')
+        Text(`共 ${this.favoriteCount} 题`)
           .fontSize(13)
           .fontColor(this.themeColors().TEXT_SUB)
       }
       .width('100%')
       .padding(16)
 
-      Scroll() {
-        Column() {
-          if (this.tick % 2 === 0) {
-            this.pageBody()
-          } else {
-            this.pageBody()
-          }
+      QuizListSearch({ resultCount: this.searchCount, onQuery: (query: string): void => {
+        this.tokens = searchTokens(query);
+        this.updateList();
+        this.listScroller.scrollEdge(Edge.Top);
+      } }).padding({ left: 16, right: 16 }).constraintSize({ maxWidth: 792 }).width('100%')
+      List({ space: 14, scroller: this.listScroller }) {
+        ListItem() {
+          this.listHeader()
         }
-        .width('100%')
-        .alignItems(HorizontalAlign.Center)
-        .padding({ left: 16, right: 16, bottom: 24 })
+        LazyForEach(this.rows, (entry: FavoriteQuestionEntry) => {
+          ListItem() {
+            this.favCard(entry)
+          }
+          .width('100%')
+        }, (entry: FavoriteQuestionEntry): string =>
+          JSON.stringify([entry.bankId, entry.question.id, String(this.revision)]))
       }
       .layoutWeight(1)
-      .align(Alignment.Top)
+      .cachedCount(2)
       .scrollBar(BarState.Off)
+      .padding({ left: 16, right: 16, bottom: 24 })
+      .constraintSize({ maxWidth: 792 })
       .width('100%')
     }
     .width('100%')
@@ -155,9 +190,13 @@ struct FavoritePage {
   }
 
   @Builder
-  pageBody() {
+  listHeader() {
     Column({ space: 14 }) {
-      if (this.favorites().length === 0) {
+      if (this.searchCount >= 0) {
+        SearchPracticeHeader({ practiceCount: this.filteredCount, empty: this.searchCount === 0,
+          reciteMode: this.reciteMode, onToggle: (): void => { this.reciteMode = !this.reciteMode; },
+          onPractice: (): void => this.startPractice() })
+      } else if (this.favoriteCount === 0) {
         Column({ space: 12 }) {
           Text('收藏夹还是空的')
             .fontSize(16)
@@ -179,7 +218,7 @@ struct FavoritePage {
       } else {
         Column({ space: 12 }) {
           Row({ space: 10 }) {
-            Text(`收藏 ${this.filtered().length} 题`)
+            Text(`收藏 ${this.filteredCount} 题`)
               .fontSize(17)
               .fontWeight(FontWeight.Bold)
               .layoutWeight(1)
@@ -196,7 +235,7 @@ struct FavoritePage {
               SmallChip({ label: type === '' ? '全部题型' : TYPE_COMPACT_LABELS[type],
                 active: this.questionType === type, onTap: (): void => {
                   this.questionType = type;
-                  this.tick += 1;
+                  this.refresh();
                 } })
             }, (type: string): string => type)
           }
@@ -215,7 +254,7 @@ struct FavoritePage {
           } })
           Row({ space: 10 }) {
             PillButton({ label: this.reciteMode ? '背收藏题' : '练习收藏题', primary: true,
-              isEnabled: this.filtered().length > 0, grow: true, onTap: (): void => {
+              isEnabled: this.filteredCount > 0, grow: true, onTap: (): void => {
               this.startPractice();
             } })
             PillButton({ label: '返回', primary: false, isEnabled: true, grow: true, onTap: (): void => {
@@ -229,19 +268,14 @@ struct FavoritePage {
         .borderRadius(14)
         .width('100%')
 
-        if (this.filtered().length === 0) {
+        if (this.filteredCount === 0) {
           Text('没有符合筛选的收藏题')
             .fontSize(13)
             .fontColor(this.themeColors().TEXT_SUB)
             .padding(12)
-        } else {
-          ForEach(this.filtered(), (entry: FavoriteQuestionEntry) => {
-            this.favCard(entry)
-          }, (entry: FavoriteQuestionEntry): string => `${entry.bankId}#${entry.question.id}`)
         }
       }
     }
-    .constraintSize({ maxWidth: 760 })
     .width('100%')
   }
 
@@ -259,8 +293,9 @@ struct FavoritePage {
           .fontSize(18)
           .fontColor(this.themeColors().PRIMARY)
           .onClick((): void => {
-            this.repo.removeFavoriteQuestion(entry.bankId, entry.question.id);
-            this.tick += 1;
+            if (this.repo.removeFavoriteQuestion(entry.bankId, entry.question.id)) {
+              this.refresh(entry);
+            }
           })
       }
       .width('100%')
@@ -308,7 +343,7 @@ struct FavoritePage {
         .padding({ top: 8 })
       Scroll() {
         Column({ space: 4 }) {
-          if (this.tick % 2 === 0) {
+          if (this.sheetTick % 2 === 0) {
             this.groupSheetBody()
           } else {
             this.groupSheetBody()
@@ -340,7 +375,7 @@ struct FavoritePage {
           this.favGroupFilter = null;
           this.favBankFilter = null;
           this.showGroupSheet = false;
-          this.tick += 1;
+          this.refresh();
         })
       ForEach(this.favGroups(), (group: BankGroup) => {
         Column({ space: 4 }) {
@@ -359,7 +394,7 @@ struct FavoritePage {
                 this.favGroupFilter = group.name;
                 this.favBankFilter = null;
                 this.showGroupSheet = false;
-                this.tick += 1;
+                this.refresh();
               })
           }
           .width('100%')
@@ -371,7 +406,7 @@ struct FavoritePage {
                     this.favGroupFilter = null;
                     this.favBankFilter = bank.id;
                     this.showGroupSheet = false;
-                    this.tick += 1;
+                    this.refresh();
                   })
               }
               .padding({ left: 34 })

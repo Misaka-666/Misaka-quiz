@@ -1,4 +1,3 @@
-import { PracticeContinuation } from '../state/PracticeContinuation';
 /**
  * M4 练习页 — 会话态全屏页（自 Index「练习」tab 开始后 push 进入）。
  * 行为对齐 Android PracticeScreen：即时反馈/批量做题/背题/斩题/收藏/快速编辑/
@@ -44,7 +43,6 @@ struct PracticePage {
   }
   private repo: QuizRepository = QuizRepository.getInstance();
   private session: PracticeSessionCore = QuizRepository.getInstance().practice;
-  @StorageLink('continuationBusy') continuationBusy: boolean = false;
   @State tick: number = 0;
   @State textAnswer: string = '';
   @State blankAnswers: string[] = [];
@@ -428,14 +426,12 @@ struct PracticePage {
   }
 
   onBackPress(): boolean {
-    if (this.continuationBusy) { return true; }
     this.tryExit();
     return true;
   }
 
   onPageShow(): void {
     this.pageVisible = true;
-    PracticeContinuation.get()?.setAvailable(!this.completed && this.session.questions.length > 0 && !this.continuationBusy);
     if (!this.aiQuestionLoading && this.aiQuestionAnalysis === null && this.aiQuestionError.length === 0) {
       this.restoreCachedAiForCurrent();
     }
@@ -443,7 +439,6 @@ struct PracticePage {
 
   onPageHide(): void {
     this.pageVisible = false;
-    PracticeContinuation.get()?.setAvailable(false);
     this.repo.persist();
   }
 
@@ -475,7 +470,6 @@ struct PracticePage {
     this.completedCorrect = correct;
     this.session.completeSession();
     this.completed = true;
-    PracticeContinuation.get()?.setAvailable(false);
     this.bump();
   }
 
@@ -605,7 +599,7 @@ struct PracticePage {
   }
 
   private onPageKey(event: KeyEvent): boolean {
-    if (!this.pageVisible || this.completed || this.continuationBusy || this.session.questions.length === 0 ||
+    if (!this.pageVisible || this.completed || this.session.questions.length === 0 ||
       this.showSheet || this.showQuickEdit || this.finishDialogOpen) {
       return false;
     }
@@ -631,15 +625,6 @@ struct PracticePage {
     this.aiSelectedProfile = this.repo.aiProfiles.current();
     AiSingleQuestionCache.onHistoryChanged = (key: string): void => { this.restoreAskHistory(key); };
     this.repo.onNotesReloaded = (): void => { this.noteTick++; };
-    this.repo.beforeContinuation = (): void => {
-      this.showQuickEdit = false;
-      this.showSheet = false;
-      this.aiRequestGeneration += 1;
-      this.aiQuestionLoading = false;
-      this.aiQuestionReasoning = '';
-      this.freeAskLoading = false;
-      if (this.autoNextTimer >= 0) { clearTimeout(this.autoNextTimer); this.autoNextTimer = -1; }
-    };
     this.aiStateKey = this.sessionKey();
     this.syncTextMirrors();
     this.restoreCachedAiForCurrent();
@@ -655,7 +640,6 @@ struct PracticePage {
   aboutToDisappear(): void {
     AiSingleQuestionCache.onHistoryChanged = (_key: string): void => {};
     this.repo.onNotesReloaded = (): void => {};
-    this.repo.beforeContinuation = (): void => {};
     this.aiRequestGeneration += 1;
     if (this.autoNextTimer >= 0) {
       clearTimeout(this.autoNextTimer);
@@ -669,7 +653,6 @@ struct PracticePage {
 
   build() {
     Column() {
-      if (this.continuationBusy) { Text('正在接续练习').fontSize(14).fontColor(this.themeColors().TEXT) }
       Column() {
         if (this.completed) {
           this.completedView();
@@ -679,7 +662,6 @@ struct PracticePage {
       }
       .width('100%')
       .height('100%')
-    .enabled(!this.continuationBusy)
       // ponytail: 同一节点链两个 bindSheet 时第一个打不开（同 BankListPage 回归），拆到内层节点挂
       .bindSheet($$this.showSheet, this.sheetBuilder(), {
         backgroundColor: this.themeColors().PAPER_SURFACE,
@@ -692,7 +674,6 @@ struct PracticePage {
     }
     .width('100%')
     .height('100%')
-    .enabled(!this.continuationBusy)
     .backgroundColor(this.themeColors().BG)
     .focusable(true)
     .defaultFocus(true)

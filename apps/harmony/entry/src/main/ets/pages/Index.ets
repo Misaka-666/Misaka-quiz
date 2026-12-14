@@ -738,6 +738,26 @@ struct Index {
     }.width('100%').padding(20).constraintSize({ maxWidth: 640 })
   }
 
+  // 返回时一并刷新活动进度和暂存列表，避免仍显示切换前的练习。
+  @Builder
+  practiceSessions() {
+    this.resumePracticeButton('继续练习')
+    if (this.repo.savedPractices.length > 0) {
+      Column({ space: 8 }) {
+        Text('暂存练习').fontSize(15).fontWeight(FontWeight.Medium)
+        ForEach(this.repo.savedPractices, (saved: Record<string, Object>, index: number) => {
+          Row() {
+            PillButton({ label: `${saved['sourceLabel'] ?? '练习'}（第 ${Number(saved['index']) + 1} 题）`,
+              grow: true, onTap: (): void => {
+                if (this.repo.switchSavedPractice(index)) { router.pushUrl({ url: 'pages/PracticePage' }); }
+                this.bump();
+              } })
+          }.width('100%')
+        })
+      }.width('100%').alignItems(HorizontalAlign.Start)
+    }
+  }
+
   @Builder
   practiceTab() {
     Scroll() {
@@ -774,20 +794,10 @@ struct Index {
         .borderRadius(14)
         .alignItems(VerticalAlign.Center)
 
-        this.resumePracticeButton('继续练习')
-        if (this.repo.savedPractices.length > 0 && this.tick >= 0) {
-          Column({ space: 8 }) {
-            Text('暂存练习').fontSize(15).fontWeight(FontWeight.Medium)
-            ForEach(this.repo.savedPractices, (saved: Record<string, Object>, index: number) => {
-              Row() {
-                PillButton({ label: `${saved['transferred'] === true ? '已接续：' : ''}${saved['sourceLabel'] ?? '练习'}（第 ${Number(saved['index']) + 1} 题）`,
-                  grow: true, onTap: (): void => {
-                    if (this.repo.switchSavedPractice(index)) { router.pushUrl({ url: 'pages/PracticePage' }); }
-                    this.bump();
-                  } })
-              }.width('100%')
-            })
-          }.width('100%').alignItems(HorizontalAlign.Start)
+        if (this.tick % 2 === 0) {
+          this.practiceSessions()
+        } else {
+          this.practiceSessions()
         }
         Text('出题顺序')
           .fontSize(15)

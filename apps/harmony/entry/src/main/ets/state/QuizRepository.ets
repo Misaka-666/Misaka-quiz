@@ -1,8 +1,4 @@
-import {
-  ContinuationPayload, jsonRecord, jsonArray, mapImagePaths, mergeContinuationBanks,
-  retainLocalPractices, newPracticeId
-} from './ContinuationCodec';
-import { ContinuationFiles, ReceivedContinuation } from './ContinuationFiles';
+import { jsonRecord, jsonArray, newPracticeId } from './PracticeData';
 import type { HandbookQuestion } from '../importer/HandbookIndex';
 import {
   HandbookArchive, HandbookImportPreview, previewHandbookImport, mergeHandbookAttempts
@@ -105,7 +101,6 @@ export class QuizRepository {
   private context: common.UIAbilityContext | null = null;
   private practiceSaveTimer: number = -1;
   private saveFailed: boolean = false;
-  private persistenceRevision: number = 0;
   banks: QuizBank[] = [];
   activeBankId: string = '';
   // 空值表示跟随当前题库。练习页也可以单独选库，不改变考试或错题本的当前库。
@@ -122,8 +117,6 @@ export class QuizRepository {
   practiceSequentialProgress: Record<string, number> = {};
   savedPractices: Record<string, Object>[] = [];
   completedPracticeIds: string[] = [];
-  beforeContinuation: () => void = (): void => {};
-  continuationBusy: boolean = false;
   aiProfiles = createProfileBook('');
   settings: AppSettings = new AppSettings();
   practice: PracticeSessionCore = new PracticeSessionCore(new PracticeHost());
@@ -183,7 +176,6 @@ export class QuizRepository {
       if (apply) { this.validateCloud(data); }
       if (!FileStore.writeTextAtomic(context.filesDir, STATE_FILE, JSON.stringify(data))) { return false; }
       if (apply) {
-        this.persistenceRevision++;
         this.loadFromState(data);
         this.onNotesReloaded();
         this.savedPractices = data['savedPractices'] as Record<string, Object>[];
@@ -706,7 +698,6 @@ export class QuizRepository {
 
   persist(nextWrongBook: WrongQuestionEntry[] = this.wrongBook, nextRecords: StudyRecord[] = this.studyRecords,
     nextHandbookKeys: Record<string, string[]> = this.handbookImportedKeys): boolean {
-    this.persistenceRevision += 1;
     if (this.practiceSaveTimer >= 0) {
       clearTimeout(this.practiceSaveTimer);
       this.practiceSaveTimer = -1;
@@ -797,6 +788,7 @@ export class QuizRepository {
   /** 将影响判题展示的偏好固定到当前练习，不修改本机默认设置。 */
   preparePracticeView(): boolean {
     const previous = this.practice.snapshot();
+    // 旧版已转出的练习重新打开时另存，避免覆盖另一台设备上的进度。
     if (this.practice.transferred) {
       this.practice.sessionId = newPracticeId();
       this.practice.revision = newPracticeId();
@@ -810,7 +802,7 @@ export class QuizRepository {
   }
 
   switchSavedPractice(index: number): boolean {
-    if (this.continuationBusy || index < 0 || index >= this.savedPractices.length) { return false; }
+    if (index < 0 || index >= this.savedPractices.length) { return false; }
     const previous = this.practice.snapshot();
     const saved = this.savedPractices.slice();
     const target = this.savedPractices[index];
@@ -820,102 +812,6 @@ export class QuizRepository {
     if (this.persist()) { return true; }
     this.savedPractices = saved;
     if (Object.keys(previous).length > 0) { this.practice.restoreSnapshot(previous); } else { this.practice.resetState(); }
-    return false;
-  }
-
-  continuationPayload(): ContinuationPayload {
-    if (this.practice.questions.length === 0 || this.practice.transferred) { throw new Error('请先打开要接续的练习'); }
-    this.beforeContinuation();
-    if (!this.persist()) { throw new Error('练习保存失败，暂时无法接续'); }
-    const payload = new ContinuationPayload();
-    payload.snapshot = this.practice.snapshot();
-    const refs = jsonRecord(payload.snapshot['banks']);
-    const ids = new Set<string>();
-    for (const key of Object.keys(refs)) { ids.add(refs[key] as string); }
-    payload.banks = this.banks.filter((bank: QuizBank): boolean => ids.has(bank.id))
-      .map((bank: QuizBank): Record<string, Object> => bankToJson(bank));
-    // 只带当前练习涉及题目的错题状态，不发送无关历史。
-    const keys = new Set<string>();
-    const questions = jsonArray(payload.snapshot['questions']);
-    const sessionKeys = jsonArray(payload.snapshot['keys']);
-    for (let i = 0; i < questions.length; i++) {
-      const bankId = refs[sessionKeys[i] as string] as string;
-      keys.add(`${bankId}|${questionKeyOf(this.practice.questions[i])}`);
-    }
-    payload.wrongBook = this.wrongBook.filter((entry: WrongQuestionEntry): boolean => keys.has(`${entry.bankId}|${questionKeyOf(entry.question)}`))
-      .map((entry: WrongQuestionEntry): Record<string, Object> => wrongEntryToJson(entry));
-    return payload;
-  }
-
-  async acceptContinuation(received: ReceivedContinuation, files: ContinuationFiles, isCurrent: () => boolean): Promise<void> {
-    const id = received.payload.snapshot['sessionId'] as string;
-    if (this.completedPracticeIds.includes(id) || this.studyRecords.some((r: StudyRecord): boolean => r.id === id)) {
-      throw new Error('这场练习已在本机完成，不能重复接收');
-    }
-    const originalBanks = this.banks;
-    const persistenceRevision = this.persistenceRevision;
-    const local = await files.portableBanks(originalBanks.map((b: QuizBank): Record<string, Object> => bankToJson(b)),
-      received.payload, received.paths);
-    if (!isCurrent()) { throw new Error('接续已取消'); }
-    if (this.persistenceRevision !== persistenceRevision) { throw new Error('本机数据已改变，请重新接收'); }
-    const merged = mergeContinuationBanks(local, received.payload);
-    const toLocal = (path: string): string => received.paths.get(path) ?? path;
-    const banks = merged.banks.map((bank: Record<string, Object>): QuizBank => parseBank(mapImagePaths(bank, toLocal)));
-    const snapshot = mapImagePaths(merged.snapshot, toLocal) as Record<string, Object>;
-    snapshot['transferred'] = false;
-    repairJudgeSnapshot(snapshot);
-    const probeHost = new PracticeHost();
-    probeHost.banks = (): QuizBank[] => banks;
-    if (!new PracticeSessionCore(probeHost).restoreSnapshot(snapshot)) { throw new Error('练习存档不完整，原进度已保留'); }
-    const previous = this.practice.snapshot();
-    const previousSaved = this.savedPractices;
-    const previousWrong = this.wrongBook;
-    const wrong = previousWrong.map((e: WrongQuestionEntry): WrongQuestionEntry => parseWrongEntry(wrongEntryToJson(e)) as WrongQuestionEntry);
-    for (const raw of merged.wrongBook) {
-      const incoming = parseWrongEntry(mapImagePaths(raw, toLocal) as Record<string, Object>);
-      if (incoming === null) { throw new Error('接续错题记录损坏'); }
-      if (repairJudgeWrongEntry(incoming)) { continue; }
-      const existing = wrong.find((e: WrongQuestionEntry): boolean => e.bankId === incoming.bankId && questionKeyOf(e.question) === questionKeyOf(incoming.question));
-      if (existing === undefined) { wrong.push(incoming); }
-      else {
-        // ponytail: 不做历史同步。累计次数取最大值；任一端仍未掌握时保留复习需求。
-        existing.wrongCount = Math.max(existing.wrongCount, incoming.wrongCount);
-        existing.rightCount = Math.max(existing.rightCount, incoming.rightCount);
-        if (incoming.status !== WrongStatus.MASTERED) {
-          existing.status = incoming.status === WrongStatus.NOT_MASTERED ? WrongStatus.NOT_MASTERED :
-            (existing.status === WrongStatus.NOT_MASTERED ? WrongStatus.NOT_MASTERED : WrongStatus.REVIEWING);
-          existing.streakCorrectCount = Math.min(existing.streakCorrectCount, incoming.streakCorrectCount);
-          existing.reviewRightCount = Math.min(existing.reviewRightCount, incoming.reviewRightCount);
-          existing.reviewLevel = Math.min(existing.reviewLevel, incoming.reviewLevel);
-          existing.nextReviewAt = Math.min(existing.nextReviewAt ?? 0, incoming.nextReviewAt ?? 0);
-        }
-      }
-    }
-    this.banks = banks;
-    this.wrongBook = wrong;
-    this.savedPractices = retainLocalPractices(previousSaved.concat([previous]), snapshot);
-    this.practice.restoreSnapshot(snapshot);
-    if (this.persist()) { return; }
-    this.banks = originalBanks;
-    this.wrongBook = previousWrong;
-    this.savedPractices = previousSaved;
-    if (Object.keys(previous).length > 0) { this.practice.restoreSnapshot(previous); } else { this.practice.resetState(); }
-    throw new Error('接续保存失败，原数据已保留');
-  }
-
-  markPracticeTransferred(id: string, revision: string): boolean {
-    if (this.practice.sessionId !== id || this.practice.revision !== revision) { return false; }
-    const previous = this.practice.snapshot();
-    const saved = this.savedPractices;
-    const transferred = this.practice.snapshot();
-    transferred['transferred'] = true;
-    this.savedPractices = saved.filter((item: Record<string, Object>): boolean =>
-      item['sessionId'] !== id || item['revision'] !== revision).concat([transferred]);
-    // 不结算已接走的练习。源端可从暂存列表另开分支继续。
-    this.practice.resetState();
-    if (this.persist()) { return true; }
-    this.savedPractices = saved;
-    this.practice.restoreSnapshot(previous);
     return false;
   }
 

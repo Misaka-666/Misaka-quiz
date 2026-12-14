@@ -1,4 +1,4 @@
-import { newPracticeId } from './ContinuationCodec';
+import { newPracticeId } from './PracticeData';
 /**
  * 练习会话状态机 — 1:1 移植自 Android QuizRepository 的练习段
  * （startPracticeSession / startSequentialPracticeSession / submit* / batch / slash /

@@ -50,7 +50,7 @@ export const TYPE_LABELS: Record<string, string> = {
 };
 
 /** 应用版本标签（与 AppScope/app.json5 versionName 同步 bump） */
-export const APP_VERSION_LABEL = 'v0.9.51-harmony';
+export const APP_VERSION_LABEL = 'v0.9.55-harmony';
 
 // 练习和考试在展开竖屏时也用单栏，给题目留出整行宽度。
 export const QUESTION_TWO_PANE_QUERY = '(min-width: 540vp) and (orientation: landscape)';

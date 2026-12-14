@@ -3,7 +3,7 @@
  * 关键词按空白切分、全角标点归一；四个字段（题干/选项/答案/解析）须全部关键词命中才入选，
  * matchedFields 记录任一关键词命中的字段（保持 题干→选项→答案→解析 顺序）。纯函数，Node 可测。
  */
-import { Question, QuizBank, DEFAULT_BANK_GROUP_NAME } from '../domain/Models';
+import { Question, QuizBank, DEFAULT_BANK_GROUP_NAME, normalizeBankGroupName } from '../domain/Models';
 
 export const SEARCH_SCOPE_ACTIVE = 'active';
 export const SEARCH_SCOPE_ALL = 'all';
@@ -50,12 +50,7 @@ export function resolveSearchScope(scopeKey: string, activeBankId: string | null
   return SEARCH_SCOPE_ALL;
 }
 
-export function searchQuestions(
-  banks: QuizBank[],
-  activeBankId: string | null,
-  query: string,
-  scopeKey: string
-): QuestionSearchResult[] {
+export function searchTokens(query: string): string[] {
   const tokens: string[] = [];
   const seen = new Set<string>();
   const rawParts = query.split(/\s+/);
@@ -67,6 +62,40 @@ export function searchQuestions(
     seen.add(token);
     tokens.push(token);
   }
+  return tokens;
+}
+
+function matchesFields(fields: string[], tokens: string[]): boolean {
+  return tokens.every((token: string): boolean => fields.some((field: string): boolean => field.includes(token)));
+}
+
+export function matchingBanks(banks: QuizBank[], query: string): QuizBank[] {
+  const tokens = searchTokens(query);
+  if (!tokens.length) { return banks; }
+  return banks.filter((bank: QuizBank): boolean => matchesFields(
+    [normalizeForSearch(bank.name), normalizeForSearch(normalizeBankGroupName(bank.groupName))], tokens));
+}
+
+/** 列表还可搜原题号。缺号时只用原题库位置，不能使用筛选后的行号。 */
+export function matchesListQuestion(question: Question, tokens: string[], bankPosition: number = 0): boolean {
+  if (!tokens.length) { return true; }
+  const fields = [normalizeForSearch(question.number) || (bankPosition > 0 ? String(bankPosition) : ''),
+    normalizeForSearch(question.question)];
+  if (matchesFields(fields, tokens)) { return true; }
+  for (const field of fieldTextsOf(question).slice(1)) { fields.push(normalizeForSearch(field)); }
+  for (const option of question.options) {
+    if (option.analysis) { fields.push(normalizeForSearch(option.analysis)); }
+  }
+  return matchesFields(fields, tokens);
+}
+
+export function searchQuestions(
+  banks: QuizBank[],
+  activeBankId: string | null,
+  query: string,
+  scopeKey: string
+): QuestionSearchResult[] {
+  const tokens = searchTokens(query);
   if (tokens.length === 0) {
     return [];
   }
@@ -88,21 +117,7 @@ export function searchQuestions(
       for (const text of fieldTexts) {
         normalized.push(normalizeForSearch(text));
       }
-      let allMatched = true;
-      for (const token of tokens) {
-        let hit = false;
-        for (const text of normalized) {
-          if (text.indexOf(token) >= 0) {
-            hit = true;
-            break;
-          }
-        }
-        if (!hit) {
-          allMatched = false;
-          break;
-        }
-      }
-      if (!allMatched) {
+      if (!matchesFields(normalized, tokens)) {
         continue;
       }
       const matchedFields: string[] = [];
@@ -147,10 +162,9 @@ function fieldTextsOf(question: Question): string[] {
 }
 
 function normalizeForSearch(value: string): string {
-  if (value.trim().length === 0) {
-    return '';
-  }
-  return value.trim().toLowerCase()
+  const text = value.trim().toLowerCase();
+  if (!/[，。；：（）！？\s]/.test(text)) { return text; }
+  return text
     .replace(/，/g, ',').replace(/。/g, '.').replace(/；/g, ';').replace(/：/g, ':')
     .replace(/（/g, '(').replace(/）/g, ')').replace(/！/g, '!').replace(/？/g, '?')
     .replace(/\s+/g, ' ');
