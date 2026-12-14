@@ -1,6 +1,7 @@
 /**
  * 收藏夹：按分组、题库和题型筛选，可按列表顺序或随机练习。
  */
+import { BankGroup, bankGroups } from '../state/BankGroups';
 import { router } from '@kit.ArkUI';
 import { QuizRepository } from '../state/QuizRepository';
 import { ALL_QUESTION_TYPES } from '../state/PracticeSessionCore';
@@ -12,17 +13,6 @@ import {
 } from './common/QuizWidgets';
 
 const FAVORITE_QUESTION_TYPES: string[] = [''].concat(ALL_QUESTION_TYPES);
-
-class FavGroupInfo {
-  name: string;
-  banks: QuizBank[];
-  favCount: number;
-  constructor(name: string) {
-    this.name = name;
-    this.banks = [];
-    this.favCount = 0;
-  }
-}
 
 @Entry
 @Component
@@ -82,34 +72,14 @@ struct FavoritePage {
     return '按分组';
   }
 
-  private favCountOfBank(bankId: string): number {
-    return this.favorites().filter((entry): boolean => entry.bankId === bankId).length;
-  }
+  private bankCounts: Map<string, number> = new Map<string, number>();
 
-  private favGroups(): FavGroupInfo[] {
-    const infos: FavGroupInfo[] = [];
-    for (const bank of this.repo.banks) {
-      if (!this.favorites().some((entry): boolean => entry.bankId === bank.id)) {
-        continue;
-      }
-      const group = bank.groupName.trim().length > 0 ? bank.groupName : DEFAULT_BANK_GROUP_NAME;
-      let info = infos.find((item): boolean => item.name === group);
-      if (info === undefined) {
-        info = new FavGroupInfo(group);
-        infos.push(info);
-      }
-      info.banks.push(bank);
+  private favGroups(): BankGroup[] {
+    this.bankCounts.clear();
+    for (const entry of this.favorites()) {
+      this.bankCounts.set(entry.bankId, (this.bankCounts.get(entry.bankId) ?? 0) + 1);
     }
-    for (const info of infos) {
-      info.favCount = this.favorites().filter((entry): boolean => this.groupNameOf(entry) === info.name).length;
-    }
-    infos.sort((a: FavGroupInfo, b: FavGroupInfo): number => {
-      if ((a.name === DEFAULT_BANK_GROUP_NAME) !== (b.name === DEFAULT_BANK_GROUP_NAME)) {
-        return a.name === DEFAULT_BANK_GROUP_NAME ? 1 : -1;
-      }
-      return a.name < b.name ? -1 : (a.name > b.name ? 1 : 0);
-    });
-    return infos;
+    return bankGroups(this.repo.banks, this.bankCounts);
   }
 
   private correctAnswerText(question: Question): string {
@@ -218,7 +188,7 @@ struct FavoritePage {
                 isEnabled: true, grow: false, onTap: (): void => {
                   this.showGroupSheet = true;
                 } })
-            }
+            }.constraintSize({ maxWidth: '58%' })
           }
           .width('100%')
           Flex({ wrap: FlexWrap.Wrap }) {
@@ -372,7 +342,7 @@ struct FavoritePage {
           this.showGroupSheet = false;
           this.tick += 1;
         })
-      ForEach(this.favGroups(), (group: FavGroupInfo) => {
+      ForEach(this.favGroups(), (group: BankGroup) => {
         Column({ space: 4 }) {
           Row({ space: 6 }) {
             Text(this.isGroupExpanded(group.name) ? '▾' : '▸')
@@ -384,7 +354,7 @@ struct FavoritePage {
               .onClick((): void => {
                 this.toggleGroupExpanded(group.name);
               })
-            this.groupRow(group.name, `${group.favCount} 题`,
+            this.groupRow(group.name, `${group.total} 题`,
               this.favGroupFilter === group.name && this.favBankFilter === null, (): void => {
                 this.favGroupFilter = group.name;
                 this.favBankFilter = null;
@@ -396,7 +366,7 @@ struct FavoritePage {
           if (this.isGroupExpanded(group.name)) {
             ForEach(group.banks, (bank: QuizBank) => {
               Row() {
-                this.groupRow(bank.name, `${this.favCountOfBank(bank.id)} 题`,
+                this.groupRow(bank.name, `${this.bankCounts.get(bank.id) ?? 0} 题`,
                   this.favBankFilter === bank.id, (): void => {
                     this.favGroupFilter = null;
                     this.favBankFilter = bank.id;
@@ -410,7 +380,7 @@ struct FavoritePage {
           }
         }
         .width('100%')
-      }, (group: FavGroupInfo): string => `fav-${group.name}`)
+      }, (group: BankGroup): string => `fav-${group.name}`)
     }
     .width('100%')
   }

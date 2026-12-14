@@ -1,10 +1,11 @@
 /**
  * 错题本 — 题库范围、掌握状态与题型筛选、手动复习排序、今日到期复习。
  */
+import { BankGroup, bankGroups } from '../state/BankGroups';
 import { router } from '@kit.ArkUI';
 import { QuizRepository } from '../state/QuizRepository';
 import {
-  WrongQuestionEntry, WrongStatus, Question, QuestionType, QuizBank, DEFAULT_BANK_GROUP_NAME
+  WrongQuestionEntry, WrongStatus, Question, QuestionType, QuizBank
 } from '../domain/Models';
 import {
   filterWrongEntries, sortWrongEntries,
@@ -19,17 +20,6 @@ import {
 } from './common/QuizWidgets';
 
 const WRONG_BOOK_QUESTION_TYPES: string[] = ['', QuestionType.SINGLE, QuestionType.MULTIPLE, QuestionType.JUDGE];
-
-class ScopeGroupInfo {
-  name: string;
-  banks: QuizBank[];
-  wrongCount: number;
-  constructor(name: string) {
-    this.name = name;
-    this.banks = [];
-    this.wrongCount = 0;
-  }
-}
 
 @Entry
 @Component
@@ -72,38 +62,14 @@ struct WrongBookPage {
     return count;
   }
 
-  private scopeGroups(): ScopeGroupInfo[] {
-    const infos: ScopeGroupInfo[] = [];
-    const countOf = (group: string): number => this.repo.wrongBook.filter((entry): boolean => {
-      const bank = this.repo.banks.find((item): boolean => item.id === entry.bankId);
-      return bank !== undefined && bank.groupName === group;
-    }).length;
-    for (const bank of this.repo.banks) {
-      const group = bank.groupName.trim().length > 0 ? bank.groupName : DEFAULT_BANK_GROUP_NAME;
-      if (group !== DEFAULT_BANK_GROUP_NAME && !this.repo.wrongBook.some((entry): boolean => entry.bankId === bank.id)) {
-        continue; // 无错题的分组不展示
-      }
-      let info = infos.find((item): boolean => item.name === group);
-      if (info === undefined) {
-        info = new ScopeGroupInfo(group);
-        infos.push(info);
-      }
-      info.banks.push(bank);
-    }
-    for (const info of infos) {
-      info.wrongCount = countOf(info.name);
-    }
-    infos.sort((a: ScopeGroupInfo, b: ScopeGroupInfo): number => {
-      if ((a.name === DEFAULT_BANK_GROUP_NAME) !== (b.name === DEFAULT_BANK_GROUP_NAME)) {
-        return a.name === DEFAULT_BANK_GROUP_NAME ? 1 : -1;
-      }
-      return a.name < b.name ? -1 : (a.name > b.name ? 1 : 0);
-    });
-    return infos;
-  }
+  private bankCounts: Map<string, number> = new Map<string, number>();
 
-  private wrongCountOfBank(bankId: string): number {
-    return this.repo.wrongBook.filter((entry): boolean => entry.bankId === bankId).length;
+  private scopeGroups(): BankGroup[] {
+    this.bankCounts.clear();
+    for (const entry of this.repo.wrongBook) {
+      this.bankCounts.set(entry.bankId, (this.bankCounts.get(entry.bankId) ?? 0) + 1);
+    }
+    return bankGroups(this.repo.banks, this.bankCounts);
   }
 
   private correctAnswerText(question: Question): string {
@@ -128,16 +94,15 @@ struct WrongBookPage {
   }
 
   private confirmClear(): void {
-    const scopeLabel = this.repo.currentWrongBookScopeLabel();
     const mode = this.repo.settings.wrongBookScopeMode;
-    const isSpecific = mode === WRONG_BOOK_SCOPE_CURRENT_BANK || mode === WRONG_BOOK_SCOPE_BANK;
-    const label = isSpecific ? scopeLabel : '全部';
+    const name = this.repo.currentWrongBookScopeLabel();
+    const label = mode === WRONG_BOOK_SCOPE_GROUP ? `分组「${name}」` :
+      (mode === WRONG_BOOK_SCOPE_BANK ? `题库「${name}」` :
+      (mode === WRONG_BOOK_SCOPE_CURRENT_BANK ? `当前题库「${this.repo.activeBank()?.name ?? ''}」` : '全部题库'));
     this.getUIContext().showAlertDialog({
-      message: isSpecific
-        ? `确认清空${label}错题？将移除错题记录与复习统计，其他题库不受影响。`
-        : '确认清空全部题库的错题记录？包括错题次数、掌握状态和复习统计，不可撤销。',
+      message: `确认清空${label}的 ${this.scopedEntries().length} 条错题？复习统计也会移除，无法撤销。`,
       primaryButton: {
-        value: isSpecific ? `清空${label}` : '清空全部',
+        value: mode === WRONG_BOOK_SCOPE_ALL_BANKS ? '清空全部' : '确认清空',
         action: (): void => {
           this.repo.clearWrongBookForScope();
           this.tick += 1;
@@ -188,7 +153,7 @@ struct WrongBookPage {
         Text(this.tick >= 0 ? this.repo.currentWrongBookScopeLabel() : '')
           .fontSize(13)
           .fontColor(this.themeColors().TEXT_SUB)
-          .maxLines(1)
+          .maxLines(1).constraintSize({ maxWidth: '50%' }).textOverflow({ overflow: TextOverflow.Ellipsis })
       }
       .width('100%')
       .padding(16)
@@ -206,6 +171,7 @@ struct WrongBookPage {
         .padding({ left: 16, right: 16, bottom: 24 })
       }
       .layoutWeight(1)
+      .align(Alignment.Top)
       .scrollBar(BarState.Off)
       .width('100%')
     }
@@ -224,20 +190,12 @@ struct WrongBookPage {
     Column({ space: 14 }) {
       if (this.scopedEntries().length === 0) {
         Column({ space: 12 }) {
-          Text('错题本还是空的')
+          Text(this.repo.wrongBook.length === 0 ? '错题本还是空的' : '当前范围没有错题')
             .fontSize(16)
             .fontWeight(FontWeight.Medium)
-          Text('继续练习或考试后，错题会自动进入这里。')
-            .fontSize(13)
-            .fontColor(this.themeColors().TEXT_SUB)
-          Row({ space: 10 }) {
-            Row() {
-              PillButton({ label: '返回首页', primary: false, isEnabled: true, grow: false, onTap: (): void => {
-                router.back();
-              } })
-            }
-          }
-          .width('100%')
+          PillButton({ label: '切换范围', primary: false, onTap: (): void => {
+            this.showScopeSheet = true;
+          } })
         }
         .padding(24)
         .backgroundColor(this.themeColors().CARD)
@@ -266,7 +224,6 @@ struct WrongBookPage {
             Text(`错题 ${this.scopedEntries().length} 条`)
               .fontSize(17)
               .fontWeight(FontWeight.Bold)
-            StatusChip({ label: this.repo.currentWrongBookScopeLabel(), tone: 'primary' })
           }
           Text(`未掌握 ${this.notMasteredCount()} · 已掌握 ${this.scopedEntries().length - this.notMasteredCount()}`)
             .fontSize(13)
@@ -283,6 +240,7 @@ struct WrongBookPage {
             this.showScopeSheet = true;
           } })
         }
+        .layoutWeight(1)
         Row() {
           PillButton({ label: '清空', primary: false, isEnabled: true, grow: false, onTap: (): void => {
             this.confirmClear();
@@ -513,7 +471,7 @@ struct WrongBookPage {
           this.showScopeSheet = false;
           this.tick += 1;
         })
-      ForEach(this.scopeGroups(), (group: ScopeGroupInfo) => {
+      ForEach(this.scopeGroups(), (group: BankGroup) => {
         Column({ space: 4 }) {
           Row({ space: 6 }) {
             Text(this.isGroupExpanded(group.name) ? '▾' : '▸')
@@ -525,7 +483,7 @@ struct WrongBookPage {
               .onClick((): void => {
                 this.toggleGroupExpanded(group.name);
               })
-            this.scopeRow(group.name, `${group.wrongCount} 题`,
+            this.scopeRow(group.name, `${group.total} 题`,
               this.repo.settings.wrongBookScopeMode === WRONG_BOOK_SCOPE_GROUP &&
               this.repo.settings.wrongBookScopeGroupName === group.name, (): void => {
                 this.repo.setWrongBookScopeMode(WRONG_BOOK_SCOPE_GROUP, group.name);
@@ -537,7 +495,7 @@ struct WrongBookPage {
           if (this.isGroupExpanded(group.name)) {
             ForEach(group.banks, (bank: QuizBank) => {
               Row() {
-                this.scopeRow(bank.name, `${this.wrongCountOfBank(bank.id)} 题`,
+                this.scopeRow(bank.name, `${this.bankCounts.get(bank.id) ?? 0} 题`,
                   this.repo.settings.wrongBookScopeMode === WRONG_BOOK_SCOPE_BANK &&
                   this.repo.settings.wrongBookScopeBankId === bank.id, (): void => {
                     this.repo.setWrongBookScopeMode(WRONG_BOOK_SCOPE_BANK, bank.id);
@@ -551,7 +509,7 @@ struct WrongBookPage {
           }
         }
         .width('100%')
-      }, (group: ScopeGroupInfo): string => `scope-${group.name}`)
+      }, (group: BankGroup): string => `scope-${group.name}`)
     }
     .width('100%')
   }

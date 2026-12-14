@@ -12,7 +12,8 @@ import { resourceManager } from '@kit.LocalizationKit';
 import { common } from '@kit.AbilityKit';
 import { QuizRepository } from '../state/QuizRepository';
 import { ThemeMode } from '../state/QuizTheme';
-import { QuestionType } from '../domain/Models';
+import { BankGroup, bankGroups } from '../state/BankGroups';
+import { Question, QuestionType, QuizBank } from '../domain/Models';
 import {
   PRACTICE_MODE_INSTANT, PRACTICE_MODE_BATCH, PRACTICE_ORDER_RANDOM, PRACTICE_ORDER_SEQUENTIAL,
   SEQUENTIAL_START_LAST, SEQUENTIAL_START_FIRST, SEQUENTIAL_START_CUSTOM, OBJECTIVE_QUESTION_TYPES,
@@ -46,6 +47,17 @@ struct Index {
     return MisakaColors.forMode(this.themeMode);
   }
   private repo: QuizRepository = QuizRepository.getInstance();
+  private cloud = this.repo.cloud;
+  @State cloudTick: number = 0;
+  @State cloudSheet: boolean = false;
+  @State cloudUrl: string = 'https://quiz.misaka.fan';
+  @State cloudName: string = '';
+  @State cloudPassword: string = '';
+  @State loggingIn: boolean = false;
+  @State loginError: string = '';
+  @State checkVisible: boolean = false;
+  private checkTimer: number = -1;
+  private seenSuccess: number = 0;
   @State currentTab: number = 0;
   @State tick: number = 0;
   @State isWide: boolean = false;
@@ -123,18 +135,24 @@ struct Index {
 
   // ---------- 数据快照 ----------
 
-  private activeBankName(): string {
-    const bank = this.repo.activeBank();
-    return bank !== null ? bank.name : '无题库';
+  @State showPracticeScope: boolean = false;
+  private poolCounts: Map<string, number> = new Map<string, number>();
+  private availableTotal: number = 0;
+
+  private refreshPool(): void {
+    const pool = this.repo.poolSources();
+    this.availableTotal = pool.length;
+    this.poolCounts.clear();
+    for (const source of pool) {
+      const type = source.question.type;
+      this.poolCounts.set(type, (this.poolCounts.get(type) ?? 0) + 1);
+    }
   }
 
-  private poolCount(): number {
-    return this.repo.poolSources().length;
-  }
+  private poolCount(): number { return this.tick >= 0 ? this.availableTotal : 0; }
 
   private poolTypeCount(type: string): number {
-    const counts = this.repo.poolTypeCounts();
-    return counts.get(type) !== undefined ? counts.get(type) as number : 0;
+    return this.tick >= 0 ? (this.poolCounts.get(type) ?? 0) : 0;
   }
 
   private selectedAvailable(): number {
@@ -163,13 +181,7 @@ struct Index {
     if (this.orderMode !== PRACTICE_ORDER_SEQUENTIAL) {
       return '';
     }
-    const types = this.effectiveTypes();
-    let size = 0;
-    for (const source of this.repo.poolSources()) {
-      if (types.includes(source.question.type)) {
-        size += 1;
-      }
-    }
+    const size = this.selectedAvailable();
     if (size <= 0) {
       return '';
     }
@@ -220,15 +232,14 @@ struct Index {
     const batchGroupSize = this.batchSizeMode === '20' ? 20 :
       (this.batchSizeMode === 'custom' ? Math.max(1, this.customBatchSize) : 10);
     let started = false;
-    const bank = this.repo.activeBank();
-    const scopeLabel = bank !== null ? bank.name : '当前题库';
+    const scopeLabel = this.repo.practiceLabel();
     if (this.orderMode === PRACTICE_ORDER_SEQUENTIAL) {
       started = this.repo.practice.startSequential(pool, types, this.resolvedCount(), this.startMode,
         this.customStart, this.repo.sequentialProgressKey(), this.repo.sequentialProgressValue(),
-        this.practiceMode, batchGroupSize, scopeLabel);
+        this.practiceMode, batchGroupSize, scopeLabel, this.repo.practiceScopeType);
     } else {
       const picked = this.pickRandom(pool, types, this.resolvedCount());
-      started = this.repo.practice.start(picked, types, true, this.practiceMode, batchGroupSize, null, scopeLabel);
+      started = this.repo.practice.start(picked, types, true, this.practiceMode, batchGroupSize, this.repo.practiceScopeType, scopeLabel);
     }
     if (!started) {
       return;
@@ -304,6 +315,17 @@ struct Index {
   }
 
   aboutToAppear(): void {
+    this.cloud.notify = (refresh: boolean, toast: string): void => {
+      this.cloudTick++;
+      if (refresh) { this.refreshPool(); this.bump(); }
+      if (toast) { this.getUIContext().getPromptAction().showToast({ message: toast }); }
+      if (this.seenSuccess !== this.cloud.success) {
+        this.seenSuccess = this.cloud.success;
+        clearTimeout(this.checkTimer);
+        this.checkVisible = this.seenSuccess > 0;
+        this.checkTimer = setTimeout((): void => { this.checkVisible = false; }, 1800);
+      }
+    };
     this.loadPracticePreferences();
     // 阔折叠展开态（≥600vp）启用侧边导航；折叠/半开自动回落底部栏
     this.wideListener = mediaquery.matchMediaSync('(min-width: 600vp)');
@@ -314,12 +336,20 @@ struct Index {
   }
 
   aboutToDisappear(): void {
+    this.cloud.notify = (_r: boolean, _t: string): void => {};
+    clearTimeout(this.checkTimer);
     if (this.wideListener !== null) {
       this.wideListener.off('change');
     }
   }
 
   onPageShow(): void {
+    this.cloudTick++;
+    if (this.repo.openPracticeTab) {
+      this.repo.openPracticeTab = false;
+      this.currentTab = 1;
+    }
+    this.refreshPool();
     // 不重载练习偏好：全部 preferredPractice*/背诵开关 写入点都在本页，
     // 无条件重载会把练习 tab 未保存的临时选择回滚（aboutToAppear 已做首次加载）
     this.bump();
@@ -332,25 +362,213 @@ struct Index {
   }
 
   // ---------- Tab 内容 ----------
+  private cloudStatus(): string {
+    if (this.cloud.busy) { return this.cloud.message; }
+    if (!this.cloud.signedIn()) { return '同步已暂停'; }
+    if (this.cloud.journal().conflicts.length) { return '有冲突待处理'; }
+    if (this.cloud.failure) { return this.cloud.failure; }
+    if (this.cloud.pending()) { return '待同步'; }
+    return this.lastSyncTime();
+  }
+
+  private lastSyncTime(): string {
+    const time = this.cloud.journal().last;
+    if (!time) { return '尚未同步'; }
+    const date = new Date(time);
+    const clock = date.getHours().toString().padStart(2, '0') + ':' + date.getMinutes().toString().padStart(2, '0');
+    return date.toDateString() === new Date().toDateString() ? '上次 ' + clock :
+      (date.getMonth() + 1) + '月' + date.getDate() + '日 ' + clock;
+  }
+
+  private cloudDetailStatus(): string {
+    if (this.cloud.busy || this.cloud.failure || this.cloud.pending() || this.cloud.journal().conflicts.length) {
+      return this.cloudStatus();
+    }
+    return this.cloud.message || this.lastSyncTime();
+  }
+
+  private cloudLabel(): string {
+    if (!this.cloud.enabled()) { return '开启同步'; }
+    if (!this.cloud.signedIn()) { return '重新登录'; }
+    if (this.cloud.busy) { return '同步中'; }
+    if (this.cloud.journal().conflicts.length) { return '处理冲突'; }
+    if (this.cloud.failure) { return '重试'; }
+    return this.checkVisible && !this.cloud.pending() ? '✓ 同步' : '同步';
+  }
+
+  private openCloud(): void {
+    this.loginError = '';
+    this.cloudPassword = '';
+    this.cloudUrl = this.cloud.journal().url || this.cloudUrl;
+    this.cloudName = this.cloud.journal().username || '';
+    this.cloudSheet = true;
+  }
+
+  private confirmMerge(name: string): Promise<boolean> {
+    return new Promise<boolean>((resolve): void => {
+      this.getUIContext().showAlertDialog({
+        title: '合并本机数据？',
+        message: '账号　' + name + '\n本机题库　' + this.repo.banks.length + ' 个\n本机题目　' +
+          this.repo.totalQuestionCount() + ' 道\n学习记录　' + this.repo.studyRecords.length +
+          ' 条\n\n将本机数据与该账号的云端数据合并。',
+        primaryButton: { value: '取消', action: (): void => resolve(false) },
+        secondaryButton: { value: '确认合并', action: (): void => resolve(true) },
+        cancel: (): void => resolve(false)
+      });
+    });
+  }
+
+  private async connectCloud(): Promise<void> {
+    if (this.loggingIn) { return; }
+    this.loggingIn = true;
+    this.loginError = '';
+    const name = this.cloudName.trim();
+    try {
+      const pending = this.cloud.login(this.cloudUrl, name, this.cloudPassword, (): Promise<boolean> => {
+        return this.cloudSheet ? this.confirmMerge(name) : Promise.resolve(false);
+      });
+      this.cloudPassword = '';
+      if (await pending) { this.cloudSheet = false; }
+    } catch (err) { this.loginError = (err as Error).message; }
+    finally { this.loggingIn = false; this.cloudTick++; }
+  }
+
+  private async logoutCloud(): Promise<void> {
+    try {
+      const revoked = await this.cloud.disconnect();
+      this.cloudSheet = false;
+      if (!revoked) {
+        this.getUIContext().getPromptAction().showToast({ message: '本机已退出，服务器未确认撤销，请联系管理员' });
+      }
+    } catch (err) { this.loginError = (err as Error).message; }
+    this.cloudTick++;
+  }
+
+  private cloudChoice(remote: boolean): void {
+    try { this.cloud.resolve(remote); this.loginError = ''; }
+    catch (err) { this.loginError = (err as Error).message; }
+  }
+
+  private conflictName(): string {
+    const c = this.cloud.journal().conflicts[0];
+    if (!c) { return ''; }
+    if (c.Key.startsWith('note:')) {
+      const ids = c.Key.split(':');
+      const bank = this.repo.banks.find((b: QuizBank): boolean => b.id === decodeURIComponent(ids[1]));
+      const q = bank?.questions.find((item: Question): boolean => item.id === decodeURIComponent(ids[2]));
+      return '待做笔记「' + (bank?.name ?? '原题库') + '」' + (q?.question.slice(0, 32) ?? '') +
+        (c.Value === null ? '（云端已移出）' : '（本机已移出）');
+    }
+    const name = c.Value?.['name'] ?? c.Value?.['title'] ?? decodeURIComponent(c.Key.split(':')[1]);
+    return String(name) + (c.Value === null ? '（云端已删除）' : '（两端有不同版本）');
+  }
+
+  @Builder
+  cloudSettings() {
+    Column({ space: 14 }) {
+      Text('云同步').fontSize(18).fontWeight(FontWeight.Bold).fontColor(this.themeColors().TEXT)
+      if (this.cloudTick >= 0 && this.cloud.signedIn()) {
+        Text('账号　' + this.cloud.journal().username).fontSize(15).fontWeight(FontWeight.Medium).fontColor(this.themeColors().TEXT)
+        Text(this.cloud.journal().url).fontSize(15).fontColor(this.themeColors().TEXT)
+        Text('设备编号 ' + this.cloud.journal().device).fontSize(13).fontColor(this.themeColors().TEXT_SUB)
+        Text(this.cloudTick >= 0 ? this.cloudDetailStatus() : '').fontSize(13).fontColor(this.themeColors().TEXT_SUB)
+        if (this.cloudTick >= 0 && this.cloud.journal().last > 0 && this.cloudDetailStatus() !== this.lastSyncTime()) {
+          Text(this.lastSyncTime()).fontSize(13).fontColor(this.themeColors().TEXT_SUB)
+        }
+        if (this.cloudTick >= 0 && this.cloud.journal().conflicts.length > 0) {
+          Text(this.cloudTick >= 0 ? this.conflictName() : '').fontSize(15).fontColor(this.themeColors().TEXT)
+          Row({ space: 10 }) {
+            PillButton({ label: '保留本机', grow: true, onTap: (): void => { this.cloudChoice(false); } })
+            PillButton({ label: '使用云端', grow: true, onTap: (): void => { this.cloudChoice(true); } })
+          }.width('100%')
+        } else {
+          Button('立即同步').enabled(this.cloudTick >= 0 && !this.cloud.busy).width('100%')
+            .backgroundColor(this.themeColors().PRIMARY).fontColor(this.themeColors().ON_BRAND)
+            .onClick((): void => { this.cloud.sync(true); })
+        }
+        Button('退出登录').width('100%').enabled(this.cloudTick >= 0 && !this.cloud.busy)
+          .backgroundColor(this.themeColors().CARD).fontColor(this.themeColors().RED)
+          .onClick((): void => {
+            this.getUIContext().showAlertDialog({
+              title: '退出登录？', message: '本机学习数据会保留。重新登录原账号后继续同步。',
+              primaryButton: { value: '取消', action: (): void => {} },
+              secondaryButton: { value: '退出登录', action: (): void => { this.logoutCloud(); } }
+            });
+          })
+      } else {
+        TextInput({ placeholder: 'HTTPS 服务器地址', text: this.cloudUrl })
+          .enabled(!this.loggingIn && !this.cloud.enabled()).accessibilityText('服务器地址')
+          .onChange((s: string): void => { this.cloudUrl = s; this.cloudPassword = ''; })
+        TextInput({ placeholder: '账号', text: this.cloudName }).enabled(!this.loggingIn)
+          .onChange((s: string): void => { this.cloudName = s; })
+        TextInput({ placeholder: '密码', text: this.cloudPassword }).type(InputType.Password)
+          .showPasswordIcon(true).enableAutoFill(false).enabled(!this.loggingIn)
+          .onChange((s: string): void => { this.cloudPassword = s; })
+        Button(this.loggingIn ? '正在登录' : '登录并同步').width('100%')
+          .backgroundColor(this.themeColors().PRIMARY).fontColor(this.themeColors().ON_BRAND)
+          .enabled(!this.loggingIn && this.cloudUrl.trim().length > 0 && this.cloudName.trim().length > 0 && this.cloudPassword.length > 0)
+          .onClick((): void => { this.connectCloud(); })
+      }
+      if (this.loginError) { Text(this.loginError).fontSize(13).fontColor(this.themeColors().RED) }
+    }.width('100%').constraintSize({ maxWidth: 540 }).padding(22)
+  }
+
+  @Builder
+  cloudButton() {
+    Column({ space: 5 }) {
+      Button() {
+        Row({ space: 5 }) {
+          if (this.cloudTick >= 0 && this.cloud.busy) {
+            LoadingProgress().width(16).height(16).color(this.themeColors().PRIMARY)
+          }
+          Text(this.cloudTick >= 0 ? this.cloudLabel() : '').fontSize(14).fontWeight(FontWeight.Medium)
+            .fontColor(this.themeColors().PRIMARY)
+            .scale({ x: this.checkVisible ? 1.06 : 1, y: this.checkVisible ? 1.06 : 1 })
+            .animation({ duration: 160, curve: Curve.EaseOut })
+        }
+      }.width(96).height(40).backgroundColor(this.themeColors().ON_BRAND)
+      .enabled(this.cloudTick >= 0 && !this.cloud.busy)
+      .onClick((): void => {
+        if (!this.cloud.signedIn() || this.cloud.journal().conflicts.length) { this.openCloud(); }
+        else { this.cloud.sync(true); }
+      })
+      if (this.cloudTick >= 0 && this.cloud.enabled()) {
+        Text(this.cloudTick >= 0 ? this.cloudStatus() : '').fontSize(12).fontColor(this.themeColors().ON_BRAND_SUB)
+          .maxLines(2).textAlign(TextAlign.Center).onClick((): void => { this.openCloud(); })
+      }
+    }.width(102)
+  }
+
+  private otherPractice(): number {
+    for (const id of this.cloud.journal().remote) {
+      const i = this.repo.savedPractices.findIndex((s: Record<string, Object>): boolean => s['sessionId'] === id);
+      if (i >= 0) { return i; }
+    }
+    return -1;
+  }
+
+  private remoteLabel(): string {
+    const item = this.repo.savedPractices[this.otherPractice()];
+    return item ? '继续其他设备的练习（' + (Number(item['index']) + 1) + '/' +
+      (item['questions'] as Object[]).length + '）' : '';
+  }
 
   @Builder
   homeTab() {
     Scroll() {
-      Column({ space: 14 }) {
-        Column({ space: 8 }) {
-          Text('Misaka Quiz')
-            .fontSize(26)
-            .fontWeight(FontWeight.Bold)
-            .fontColor(this.themeColors().ON_BRAND)
-          Text(`${APP_VERSION_LABEL} · 鸿蒙原生`)
-            .fontSize(13)
-            .fontColor(this.themeColors().ON_BRAND_SUB)
+      Column({ space: this.isWide ? 14 : 10 }) {
+        Row({ space: 8 }) {
+          Column({ space: 8 }) {
+            Text('Misaka Quiz').fontSize(26).minFontSize(16).maxFontSize(26).maxLines(1)
+              .fontWeight(FontWeight.Bold).fontColor(this.themeColors().ON_BRAND)
+            Text(APP_VERSION_LABEL).fontSize(13).fontColor(this.themeColors().ON_BRAND_SUB)
+          }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+          this.cloudButton()
         }
         .width('100%')
-        .padding(24)
+        .padding({ top: 24, bottom: 24, left: 20, right: 16 })
         .backgroundColor(this.themeColors().PRIMARY)
         .borderRadius(20)
-        .alignItems(HorizontalAlign.Start)
 
         if (this.tick % 2 === 0) {
           this.homeDataCards();
@@ -366,22 +584,47 @@ struct Index {
     .width('100%')
   }
 
+  @Builder
+  resumePracticeButton(label: string) {
+    if (this.tick >= 0 && this.repo.practice.questions.length > 0) {
+      Row() {
+        PillButton({ label: `${label}（${this.repo.practice.index + 1}/${this.repo.practice.questions.length}）`,
+          primary: true, grow: true, onTap: (): void => {
+            router.pushUrl({ url: 'pages/PracticePage' });
+          } })
+      }
+      .width('100%')
+    }
+  }
+
   // tick 奇偶翻转重建：这些卡片读 repo 纯数据，需在 onPageShow bump 后刷新
   @Builder
   homeDataCards() {
     Row({ space: 10 }) {
-      this.metricCard('当前题库', this.activeBankName(), 2)
+      this.metricCard(this.repo.practiceScopeType === 'GROUP' ? '练习分组' : '练习题库', this.repo.practiceLabel(), 2)
       this.metricCard('可用题目', `${this.poolCount()}`, 1)
       this.metricCard('错题', `${this.repo.wrongBook.length}`, 1)
     }
     .width('100%')
+
+    this.resumePracticeButton('继续训练')
+    if (this.tick >= 0 && this.otherPractice() >= 0) {
+      Row() {
+        PillButton({ label: this.remoteLabel(), primary: false, grow: true, onTap: (): void => {
+          if (this.repo.switchSavedPractice(this.otherPractice())) {
+            this.getUIContext().getRouter().pushUrl({ url: 'pages/PracticePage' });
+          }
+          this.bump();
+        } })
+      }.width('100%')
+    }
 
     Row({ space: 10 }) {
       PillButton({ label: '开始练习', primary: true, isEnabled: this.poolCount() > 0, onTap: (): void => {
         this.currentTab = 1;
         this.bump();
       }, grow: true })
-      PillButton({ label: '开始考试', primary: true, isEnabled: this.poolCount() > 0, onTap: (): void => {
+      PillButton({ label: this.repo.practiceScopeType === 'GROUP' ? '当前题库考试' : '开始考试', primary: true, isEnabled: (this.repo.activeBank()?.questions.length ?? 0) > 0, onTap: (): void => {
         router.pushUrl({ url: 'pages/ExamSetupPage' });
       }, grow: true })
     }
@@ -392,20 +635,25 @@ struct Index {
         router.pushUrl({ url: 'pages/BankListPage' });
       })
       this.shortcutCard('错题本', `${this.repo.wrongBook.length} 题`, (): void => {
-            router.pushUrl({ url: 'pages/WrongBookPage' });
+        router.pushUrl({ url: 'pages/WrongBookPage' });
       })
     }
     .width('100%')
     Row({ space: 10 }) {
       this.shortcutCard('收藏夹', `${this.repo.favoriteQuestions.length} 题`, (): void => {
-            router.pushUrl({ url: 'pages/FavoritePage' });
+        router.pushUrl({ url: 'pages/FavoritePage' });
       })
+      this.shortcutCard('笔记本', `${this.repo.pendingNotes.length} 题`, (): void => {
+        router.pushUrl({ url: 'pages/NotebookPage' });
+      })
+    }
+    .width('100%')
+    Row() {
       this.shortcutCard('学习记录', `${this.repo.studyRecords.length} 条`, (): void => {
-            router.pushUrl({ url: 'pages/RecordsPage' });
+        router.pushUrl({ url: 'pages/RecordsPage' });
       })
-    }    .width('100%')
-
-
+    }
+    .width('100%')
   }
 
   @Builder
@@ -451,19 +699,59 @@ struct Index {
   }
 
   @Builder
+  scopeChoice(title: string, kind: string, key: string, count: number) {
+    Row({ space: 10 }) {
+      Text(title).fontSize(15).fontWeight(kind === 'GROUP' ? FontWeight.Medium : FontWeight.Normal)
+        .fontColor(this.themeColors().TEXT).layoutWeight(1).maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
+      Text(`${count} 题`).fontSize(13).fontColor(this.themeColors().TEXT_SUB)
+      if (this.repo.sequentialProgressKey() === kind + ':' + key) {
+        Text('✓').fontSize(15).fontColor(this.themeColors().PRIMARY)
+      }
+    }.width('100%').padding(12).borderRadius(12)
+    .backgroundColor(kind === 'GROUP' ? this.themeColors().PRIMARY_SOFT : Color.Transparent)
+    .onClick((): void => {
+      if (this.repo.setPracticeScope(kind, key)) {
+        this.showPracticeScope = false;
+        this.refreshPool();
+        this.bump();
+      }
+    })
+  }
+
+  @Builder
+  practiceScopeSheet() {
+    Column({ space: 12 }) {
+      Text('练习范围').fontSize(16).fontWeight(FontWeight.Medium)
+      Scroll() {
+        Column({ space: 6 }) {
+          ForEach(bankGroups(this.repo.banks), (group: BankGroup) => {
+            this.scopeChoice(group.name + '（整组）', 'GROUP', group.name, group.total)
+            ForEach(group.banks, (bank: QuizBank) => {
+              Row() {
+                this.scopeChoice(bank.name, 'BANK', bank.id, bank.questions.length)
+              }.width('100%').padding({ left: 16 })
+            }, (bank: QuizBank): string => bank.id)
+          }, (group: BankGroup): string => group.name)
+        }.width('100%')
+      }.width('100%').constraintSize({ maxHeight: 430 })
+      PillButton({ label: '取消', primary: false, onTap: (): void => { this.showPracticeScope = false; } })
+    }.width('100%').padding(20).constraintSize({ maxWidth: 640 })
+  }
+
+  @Builder
   practiceTab() {
     Scroll() {
       Column({ space: 14 }) {
         // header 卡对齐 Android PracticeScreen 首卡：题库名左、开始练习右（矮屏不滚动也永远可见）
         Row({ space: 12 }) {
           Column({ space: 4 }) {
-            Text(this.activeBankName())
+            Text(this.tick >= 0 ? (this.repo.practiceScopeType === 'GROUP' ? '分组：' : '') + this.repo.practiceLabel() : '')
               .fontSize(18)
               .fontWeight(FontWeight.Bold)
               .fontColor(this.themeColors().TEXT)
               .maxLines(2)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
-            Text(`可用 ${this.poolCount()} 题 · 可在首页-题库管理切换`)
+            Text(`可用 ${this.poolCount()} 题    切换范围 ›`)
               .fontSize(12)
               .fontColor(this.themeColors().TEXT_SUB)
               .maxLines(1)
@@ -471,6 +759,10 @@ struct Index {
           }
           .alignItems(HorizontalAlign.Start)
           .layoutWeight(1)
+          .onClick((): void => { this.showPracticeScope = true; })
+          .bindSheet($$this.showPracticeScope, this.practiceScopeSheet(), {
+            height: SheetSize.FIT_CONTENT, dragBar: true, backgroundColor: this.themeColors().PAPER_SURFACE
+          })
 
           PillButton({ label: '开始练习', primary: this.selectedAvailable() > 0, isEnabled: this.selectedAvailable() > 0, onTap: (): void => {
             this.startPractice();
@@ -482,15 +774,7 @@ struct Index {
         .borderRadius(14)
         .alignItems(VerticalAlign.Center)
 
-        if (this.repo.practice.questions.length > 0 && this.tick >= 0) {
-          Row() {
-            PillButton({ label: `继续练习（${this.repo.practice.index + 1}/${this.repo.practice.questions.length}）`,
-              primary: true, grow: true, onTap: (): void => {
-                router.pushUrl({ url: 'pages/PracticePage' });
-              } })
-          }
-          .width('100%')
-        }
+        this.resumePracticeButton('继续练习')
         if (this.repo.savedPractices.length > 0 && this.tick >= 0) {
           Column({ space: 8 }) {
             Text('暂存练习').fontSize(15).fontWeight(FontWeight.Medium)
@@ -505,7 +789,7 @@ struct Index {
             })
           }.width('100%').alignItems(HorizontalAlign.Start)
         }
-        Text('练习范围')
+        Text('出题顺序')
           .fontSize(15)
           .fontWeight(FontWeight.Medium)
         Row({ space: 10 }) {
@@ -519,7 +803,7 @@ struct Index {
           }, grow: true })
         }
         .width('100%')
-        Text(this.orderMode === PRACTICE_ORDER_RANDOM ? '从已选题型中随机抽题。' : '按当前题库顺序从指定起点取题。')
+        Text(this.orderMode === PRACTICE_ORDER_RANDOM ? '从已选题型中随机抽题。' : '按题库顺序从指定起点取题。')
           .fontSize(12)
           .fontColor(this.themeColors().TEXT_SUB)
 
@@ -643,7 +927,7 @@ struct Index {
         if (this.selectedAvailable() <= 0) {
           InfoNotice({ text: this.poolCount() > 0
             ? '当前筛选范围内没有可练习题目。若题目已被斩题，可到题库详情恢复后继续。'
-            : '当前题库没有可练习题目，请先到「导入」添加题库。', warning: true })
+            : '当前范围没有可练习的题目。', warning: true })
         }
 
         // M4 教训：layoutWeight 按钮直挂 Column 会作用于纵向主轴（宽度塌成内容宽、高度虚增、
@@ -682,7 +966,7 @@ struct Index {
                 this.bump();
               } })
             }
-          }, (type: string): string => `type-${type}`)
+          }, (type: string): string => `type-${this.repo.sequentialProgressKey()}-${type}-${this.poolTypeCount(type)}`)
       }
     }
     .width('100%')
@@ -792,7 +1076,7 @@ struct Index {
           }
           .alignItems(HorizontalAlign.Start)
           .layoutWeight(1)
-          if (this.repo.settings.misakaModeEnabled) {
+          if (this.tick >= 0 && this.repo.settings.misakaModeEnabled) {
             Image($r('app.media.illus_me'))
               .width(84)
               .height(84)
@@ -816,6 +1100,10 @@ struct Index {
           this.meStrip('AI 设置', '接口配置、导入核对、题目页分析和成本限制。', (): void => {
             router.pushUrl({ url: 'pages/AiSettingsPage' });
           })
+          this.meStrip('Token 用量', '每日趋势、题库、模型、服务商和功能排行。', (): void => {
+            this.getUIContext().getRouter().pushUrl({ url: 'pages/AiUsagePage' });
+          })
+          this.meStrip('云同步', '管理账号和同步状态。', (): void => { this.openCloud(); })
           this.meStrip('数据管理', '导入、导出、备份和清除本地数据。', (): void => {
             router.pushUrl({ url: 'pages/DataManagerPage' });
           })
@@ -997,7 +1285,7 @@ struct Index {
   @Builder
   splashOverlay() {
     Stack() {
-      Image($r('app.media.illus_splash'))
+      Image(this.isWide ? $r('app.media.illus_splash_wide') : $r('app.media.illus_splash'))
         .width('100%')
         .height('100%')
         .objectFit(ImageFit.Cover)
@@ -1030,12 +1318,13 @@ struct Index {
       }
       .width('100%')
       .alignItems(HorizontalAlign.Center)
+      .margin({ bottom: this.isWide ? 60 : 0 })
     }
     .width('100%')
     .height('100%')
     .backgroundColor(this.themeColors().BG)
     .alignContent(Alignment.Bottom)
-    .padding({ bottom: 60 })
+    .padding({ bottom: this.isWide ? 0 : 60 })
     .opacity(this.splashOpacity)
   }
 
@@ -1086,6 +1375,10 @@ struct Index {
     }
     .width('100%')
     .height('100%')
+    .bindSheet($$this.cloudSheet, this.cloudSettings(), {
+      height: SheetSize.FIT_CONTENT, dragBar: true, backgroundColor: this.themeColors().PAPER_SURFACE,
+      onDisappear: (): void => { this.cloudPassword = ''; }
+    })
   }
 
   // 展开态侧边导航（对齐 Android MisakaSideNavigation：88dp Rail + 四根 Tab）
@@ -1118,6 +1411,7 @@ struct Index {
     .borderRadius(14)
     .backgroundColor(this.currentTab === index ? this.themeColors().PRIMARY_SOFT : Color.Transparent)
     .onClick((): void => {
+      if (this.currentTab === 2) { this.refreshPool(); }
       this.currentTab = index;
       this.bump();
     })
@@ -1135,6 +1429,7 @@ struct Index {
     .layoutWeight(1)
     .height('100%')
     .onClick((): void => {
+      if (this.currentTab === 2) { this.refreshPool(); }
       this.currentTab = index;
       this.bump();
     })

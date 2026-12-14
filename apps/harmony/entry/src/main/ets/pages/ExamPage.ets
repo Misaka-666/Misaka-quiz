@@ -1,5 +1,5 @@
 /**
- * M4 考试页 — 倒计时/答题/答题卡/交卷。阔折叠宽屏：左答题卡常驻。
+ * M4 考试页 — 倒计时/答题/答题卡/交卷。宽屏横向时左侧常驻答题卡。
  * 交卷（手动/到点自动）后跳 ExamResultPage。
  */
 import { mediaquery, router } from '@kit.ArkUI';
@@ -9,8 +9,9 @@ import { hasStructuredAnswers } from '../importer/model/MultiBlankSupport';
 import { ExamSessionCore } from '../state/ExamSessionCore';
 import { PracticeDisplayOption } from '../state/OptionShuffle';
 import { handleQuestionPageKey } from './common/QuestionPageKeys';
+import { QuestionSplit } from './common/QuestionSplit';
 import {
-  MisakaColors, TypeBadge, PillButton, ChoiceCard, formatClockSeconds
+  MisakaColors, TypeBadge, PillButton, ChoiceCard, formatClockSeconds, QUESTION_TWO_PANE_QUERY
 } from './common/QuizWidgets';
 
 @Entry
@@ -32,6 +33,7 @@ struct ExamPage {
   @State blankAnswers: string[] = [];
   @State showSheet: boolean = false;
   @State isWide: boolean = false;
+  @State wideColumns: number = 6;
   private timerId: number = -1;
   private pageVisible: boolean = false;
   private examDialogOpen: boolean = false;
@@ -138,10 +140,11 @@ struct ExamPage {
       return;
     }
     this.syncTextMirrors();
-    this.wideListener = mediaquery.matchMediaSync('(min-width: 540vp)');
+    this.wideListener = this.getUIContext().getMediaQuery().matchMediaSync(QUESTION_TWO_PANE_QUERY);
     this.isWide = this.wideListener.matches;
     this.wideListener.on('change', (result: mediaquery.MediaQueryResult): void => {
       this.isWide = result.matches;
+      if (this.isWide) { this.showSheet = false; }
       this.bump();
     });
     this.timerId = setInterval((): void => {
@@ -304,7 +307,7 @@ struct ExamPage {
         }
       }, (_question: Question, index: number): string => `exam-sheet-${index}`)
     }
-    .columnsTemplate('1fr 1fr 1fr 1fr 1fr 1fr')
+    .columnsTemplate('1fr '.repeat(this.isWide ? this.wideColumns : 6).trim())
     .columnsGap(8)
     .rowsGap(8)
     .scrollBar(this.isWide ? BarState.Off : BarState.Auto)
@@ -383,29 +386,11 @@ struct ExamPage {
     .padding({ left: 16, right: 16, top: 10, bottom: 6 })
 
     if (this.isWide) {
-      Row() {
-        Scroll() {
-          Column({ space: 10 }) {
-            Text('答题卡')
-              .fontSize(14)
-              .fontWeight(FontWeight.Medium)
-            this.sheetGrid()
-          }
-          .width('100%')
-          .padding(12)
-        }
-        .scrollBar(BarState.Off)
-        .width(300)
-        .height('100%')
-        .backgroundColor(this.themeColors().BG)
-        Divider()
-          .vertical(true)
-        Column() {
-          this.liveQuestionBody()
-        }
-        .layoutWeight(1)
-        .height('100%')
-      }
+      QuestionSplit({
+        columnCount: $wideColumns,
+        sheetContent: () => { this.sheetGrid() },
+        questionContent: () => { this.liveQuestionBody() }
+      })
       .layoutWeight(1)
     } else {
       Column() {

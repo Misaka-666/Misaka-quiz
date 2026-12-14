@@ -11,12 +11,14 @@
     "pages/BankDetailPage",
     "pages/WrongBookPage",
     "pages/FavoritePage",
+    "pages/NotebookPage",
     "pages/RecordsPage",
     "pages/RecordDetailPage",
     "pages/QuestionSearchPage",
     "pages/DataManagerPage",
     "pages/AppearancePage",
     "pages/AiSettingsPage",
+    "pages/AiUsagePage",
     "pages/AboutPage"
   ]
 }

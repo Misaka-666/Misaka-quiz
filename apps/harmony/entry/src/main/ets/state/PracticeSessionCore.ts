@@ -56,7 +56,8 @@ export class PracticeHost {
   sequentialProgress: (key: string) => number | null = (_key: string): number | null => null;
   setSequentialProgress: (key: string, value: number) => void = (_key: string, _value: number): void => {};
   now: () => number = (): number => Date.now();
-  checkpoint: () => void = (): void => {};
+  checkpoint: (draft?: boolean) => void = (): void => {};
+  moved: () => void = (): void => this.checkpoint();
   persist: () => void = (): void => {};
 }
 
@@ -105,9 +106,13 @@ export class PracticeSessionCore {
   shuffleEnabled: boolean | null = null;
   private host: PracticeHost;
 
-  private checkpoint(): void {
+  private checkpoint(draft: boolean = false): void {
     this.revision = newPracticeId();
-    this.host.checkpoint();
+    this.host.checkpoint(draft);
+  }
+  private moved(): void {
+    this.revision = newPracticeId();
+    this.host.moved();
   }
   private persist(): void {
     this.revision = newPracticeId();
@@ -328,7 +333,8 @@ export class PracticeSessionCore {
     progressValue: number | null,
     practiceMode: string,
     batchGroupSize: number,
-    scopeLabel: string
+    scopeLabel: string,
+    scopeType: string | null = null
   ): boolean {
     const selectedTypes = allowedTypes.length > 0 ? allowedTypes : OBJECTIVE_QUESTION_TYPES;
     const source: PracticeQuestionSource[] = [];
@@ -346,7 +352,7 @@ export class PracticeSessionCore {
     if (selectedSources.length === 0) {
       return false;
     }
-    const started = this.start(selectedSources, selectedTypes, false, practiceMode, batchGroupSize, null, scopeLabel);
+    const started = this.start(selectedSources, selectedTypes, false, practiceMode, batchGroupSize, scopeType, scopeLabel);
     if (started) {
       const nextIndex = startIndex + selectedSources.length;
       this.sequentialBankId = progressKey;
@@ -356,6 +362,11 @@ export class PracticeSessionCore {
     if (started) { this.checkpoint(); }
     return started;
   }
+
+  // 只调整后续进度的写入位置，保留本轮题目、答案和开练时的名称。
+  sequentialKey(): string | null { return this.sequentialBankId; }
+
+  setSequentialKey(key: string | null): void { this.sequentialBankId = key; }
 
   sessionKeyAt(index: number): string | null {
     return index >= 0 && index < this.questionSessionKeys.length ? this.questionSessionKeys[index] : null;
@@ -411,7 +422,7 @@ export class PracticeSessionCore {
     const maxIndex = this.mode === PRACTICE_MODE_BATCH ? this.batchEndIndex() : this.questions.length - 1;
     this.index = Math.min(this.index + 1, maxIndex);
     this.restoreSelectionForCurrent();
-    this.checkpoint();
+    this.moved();
   }
 
   previousQuestion(): void {
@@ -421,7 +432,7 @@ export class PracticeSessionCore {
     const minIndex = this.mode === PRACTICE_MODE_BATCH ? this.batchStartIndex() : 0;
     this.index = Math.max(this.index - 1, minIndex);
     this.restoreSelectionForCurrent();
-    this.checkpoint();
+    this.moved();
   }
 
   goToQuestion(index: number): void {
@@ -432,7 +443,7 @@ export class PracticeSessionCore {
     const maxIndex = this.mode === PRACTICE_MODE_BATCH ? this.batchEndIndex() : this.questions.length - 1;
     this.index = coerceIn(index, minIndex, maxIndex);
     this.restoreSelectionForCurrent();
-    this.checkpoint();
+    this.moved();
   }
 
   // ---------- 作答 ----------
@@ -491,12 +502,13 @@ export class PracticeSessionCore {
         }
       }
     }
-    this.checkpoint();
+    this.checkpoint(true);
   }
 
   // ---------- 判题/提交 ----------
 
   private currentWrongSource(): string {
+    if (this.sessionScopeType === 'GROUP' || this.sessionScopeType === 'BANK') { return '练习'; }
     if (this.sourceLabel === '错题本') {
       return '错题练习';
     }
@@ -755,7 +767,7 @@ export class PracticeSessionCore {
     if (!slashEnabled || this.currentQuestion() === null) {
       return false;
     }
-    return this.sourceLabel !== '错题本' && this.sourceLabel !== '今日复习' && this.sourceLabel !== '收藏夹';
+    return this.currentWrongSource() === '练习';
   }
 
   slashCurrent(): boolean {
@@ -998,7 +1010,7 @@ export class PracticeSessionCore {
       }
     }
     let recordBank: QuizBank | null = null;
-    if (involvedBankIds.length === 1) {
+    if (this.sessionScopeType !== 'GROUP' && involvedBankIds.length === 1) {
       for (const bank of this.host.banks()) {
         if (bank.id === involvedBankIds[0]) {
           recordBank = bank;
@@ -1010,7 +1022,7 @@ export class PracticeSessionCore {
     const record = new StudyRecord(this.sessionId,
       recordBank !== null ? recordBank.name : (this.sessionScopeName !== null ? this.sessionScopeName : (this.sourceLabel.length > 0 ? this.sourceLabel : '未命名题库')),
       recordSource,
-      this.sourceLabel.length > 0 ? this.sourceLabel : '练习记录',
+      this.sessionScopeType === 'GROUP' ? this.sourceLabel + ' 分组练习' : (this.sourceLabel.length > 0 ? this.sourceLabel : '练习记录'),
       orderedResults.length, correctCount, now);
     record.bankId = recordBank !== null ? recordBank.id : null;
     record.durationSeconds = Math.max(0, Math.floor((now - startedAt) / 1000));

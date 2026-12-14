@@ -5,7 +5,10 @@
 import { router } from '@kit.ArkUI';
 import { common } from '@kit.AbilityKit';
 import { QuizRepository } from '../state/QuizRepository';
-import { QuizBank } from '../domain/Models';
+import { BankGroup, bankGroups } from '../state/BankGroups';
+import { BankGroupPicker } from './common/BankGroupPicker';
+import { QuizBank, DEFAULT_BANK_GROUP_NAME } from '../domain/Models';
+import { AiConnection } from '../ai/AiProfiles';
 import { MisakaAiClient } from '../ai/MisakaAiClient';
 import {
   AiBankAnalysis, AiBankCluster, AiConfusingPair, AiProgression, AiEntityKnowledge,
@@ -15,16 +18,7 @@ import { AiBankAnalysisCache } from '../ai/AiBankAnalysisCache';
 import { AiSingleQuestionCache } from '../ai/AiSingleQuestionCache';
 import { parseBankAnalysis, AI_BANK_ANALYSIS_MAX_QUESTIONS } from '../ai/AiCodec';
 import { appendAiReasoningPreview } from '../ai/AiSse';
-import { MisakaColors, PillButton, StatusChip, InfoNotice, AiReasoningLine } from './common/QuizWidgets';
-
-class BankGroup {
-  name: string;
-  banks: QuizBank[];
-  constructor(name: string) {
-    this.name = name;
-    this.banks = [];
-  }
-}
+import { MisakaColors, SmallChip, PillButton, StatusChip, InfoNotice, AiReasoningLine } from './common/QuizWidgets';
 
 /** 单个题库的分析面板状态（done 时 result 非空；fromCache 表示读缓存未重跑） */
 class BankAiPanel {
@@ -56,6 +50,12 @@ struct BankListPage {
   @State renamingBankId: string = '';
   @State renameText: string = '';
   @State showRename: boolean = false;
+  @State selecting: boolean = false;
+  @State selectedIds: string[] = [];
+  @State collapsed: string[] = [];
+  @State showGroupPicker: boolean = false;
+  @State renameGroup: string = '';
+  @State initialGroup: string = '';
   // M8 题库 AI 分析
   @State showAiSheet: boolean = false;
   @State aiSelected: Record<string, boolean> = {};
@@ -69,17 +69,45 @@ struct BankListPage {
     return this.getUIContext().getHostContext() as common.UIAbilityContext;
   }
 
-  private groups(): BankGroup[] {
-    const map: BankGroup[] = [];
-    for (const bank of this.repo.banks) {
-      let group = map.find((item): boolean => item.name === bank.groupName);
-      if (group === undefined) {
-        group = new BankGroup(bank.groupName);
-        map.push(group);
-      }
-      group.banks.push(bank);
-    }
-    return map;
+  private toggleSelected(id: string): void {
+    this.selectedIds = this.selectedIds.includes(id) ?
+      this.selectedIds.filter((item: string): boolean => item !== id) : this.selectedIds.concat([id]);
+  }
+
+  private moveSelected(initial: string, rename: string = ''): void {
+    this.initialGroup = initial;
+    this.renameGroup = rename;
+    this.showGroupPicker = true;
+  }
+
+  private finishMove(target: string): void {
+    if (!this.repo.moveBanks(this.selectedIds, target, this.renameGroup)) { return; }
+    this.showGroupPicker = false;
+    this.selecting = false;
+    this.selectedIds = [];
+    this.collapsed = this.collapsed.filter((name: string): boolean => name !== target && name !== this.renameGroup);
+    this.tick += 1;
+  }
+
+  private dissolve(group: BankGroup): void {
+    this.getUIContext().showAlertDialog({
+      message: `解散「${group.name}」？${group.banks.length} 个题库将移回未分组，保留所有题目和学习记录。`,
+      primaryButton: { value: '解散分组', action: (): void => {
+        this.selectedIds = group.banks.map((bank: QuizBank): string => bank.id);
+        this.renameGroup = '';
+        this.finishMove(DEFAULT_BANK_GROUP_NAME);
+      } },
+      secondaryButton: { value: '取消', action: (): void => {} }
+    });
+  }
+
+  @Builder
+  groupPicker() {
+    BankGroupPicker({
+      caption: this.renameGroup.length > 0 ? '重命名分组' : `移动 ${this.selectedIds.length} 个题库`,
+      rename: this.renameGroup.length > 0, initialGroup: this.initialGroup,
+      onDone: (name: string): void => this.finishMove(name)
+    })
   }
 
   private questionCount(bank: QuizBank): number {
@@ -173,11 +201,11 @@ struct BankListPage {
     this.aiPanels = panels;
     this.aiErrorText = '';
     this.aiQueueRunning = true;
-    this.runAiAt(0);
+    this.runAiAt(0, this.repo.aiProfiles.connection);
   }
 
   /** 顺序逐库流式分析（对齐 Android BatchAiAnalysisDialog 的逐库串行体验） */
-  private runAiAt(index: number): void {
+  private runAiAt(index: number, config: AiConnection): void {
     if (index >= this.aiPanels.length) {
       this.aiQueueRunning = false;
       this.aiStreamBankId = '';
@@ -191,7 +219,7 @@ struct BankListPage {
       panel.status = 'error';
       panel.error = '题库为空，无法分析。';
       this.rebuildPanels();
-      this.runAiAt(index + 1);
+      this.runAiAt(index + 1, config);
       return;
     }
     panel.status = 'analyzing';
@@ -201,24 +229,23 @@ struct BankListPage {
     this.aiStreamBankId = panel.bankId;
     this.aiReasoningPreview = '';
     this.rebuildPanels();
-    const settings = this.repo.settings;
-    MisakaAiClient.analyzeBankStreaming(settings.aiApiBaseUrl, settings.aiApiKey, settings.aiModelName,
+    MisakaAiClient.analyzeBankStreaming(config,
       bank.questions, bank.name,
       new AiStreamCallback((chunk: string): void => {
         this.aiReasoningPreview = appendAiReasoningPreview(this.aiReasoningPreview, chunk);
-      }, (): void => {}, (): void => {}), 120)
+      }, (): void => {}, (): void => {}), 120, bank.id)
       .then((full: string): void => {
         const cached = AiBankAnalysisCache.saveBankAnalysis(this.context(), panel.bankId, full);
         panel.result = cached !== null ? cached : parseBankAnalysis(full);
         panel.status = 'done';
         this.rebuildPanels();
-        this.runAiAt(index + 1);
+        this.runAiAt(index + 1, config);
       })
       .catch((err: Error): void => {
         panel.status = 'error';
         panel.error = err.message.length > 0 ? err.message : 'AI 分析失败';
         this.rebuildPanels();
-        this.runAiAt(index + 1);
+        this.runAiAt(index + 1, config);
       });
   }
 
@@ -232,7 +259,7 @@ struct BankListPage {
       return;
     }
     this.aiQueueRunning = true;
-    this.runAiAt(index);
+    this.runAiAt(index, this.repo.aiProfiles.connection);
   }
 
   build() {
@@ -247,9 +274,6 @@ struct BankListPage {
           .fontSize(20)
           .fontWeight(FontWeight.Bold)
         Blank()
-        Text(this.tick >= 0 ? `共 ${this.repo.banks.length} 库` : '')
-          .fontSize(13)
-          .fontColor(this.themeColors().TEXT_SUB)
         Text('搜索')
           .fontSize(14)
           .fontColor(this.themeColors().PRIMARY)
@@ -275,6 +299,22 @@ struct BankListPage {
         dragBar: true
       })
 
+      if (this.repo.banks.length > 0 && this.tick >= 0) {
+        Row({ space: 10 }) {
+          Text(this.selecting ? `已选 ${this.selectedIds.length} 库` : (this.tick >= 0 ? `共 ${this.repo.banks.length} 库` : ''))
+            .fontSize(13).fontColor(this.themeColors().TEXT_SUB).layoutWeight(1)
+          if (this.selecting) {
+            PillButton({ label: '移动到分组', primary: true, isEnabled: this.selectedIds.length > 0,
+              onTap: (): void => this.moveSelected(DEFAULT_BANK_GROUP_NAME) })
+          }
+          Text(this.selecting ? '取消' : '批量分组').fontSize(15)
+            .fontColor(this.themeColors().PRIMARY).padding(10)
+            .onClick((): void => {
+              this.selecting = !this.selecting;
+              this.selectedIds = [];
+            })
+        }.width('100%').padding({ left: 16, right: 16, bottom: 6 })
+      }
       Scroll() {
         Column({ space: 14 }) {
           if (this.tick % 2 === 0) {
@@ -287,6 +327,11 @@ struct BankListPage {
         .width('100%')
       }
       .layoutWeight(1)
+      .width('100%')
+      .align(Alignment.Top)
+      .bindSheet($$this.showGroupPicker, this.groupPicker(), {
+        backgroundColor: this.themeColors().PAPER_SURFACE, height: SheetSize.FIT_CONTENT, dragBar: true
+      })
     }
     .width('100%')
     .height('100%')
@@ -306,31 +351,71 @@ struct BankListPage {
         .fontColor(this.themeColors().TEXT_SUB)
         .padding(20)
     }
-    ForEach(this.groups(), (group: BankGroup) => {
+    ForEach(bankGroups(this.repo.banks), (group: BankGroup) => {
       Column({ space: 8 }) {
-        Text(group.name)
-          .fontSize(13)
-          .fontColor(this.themeColors().TEXT_SUB)
-        ForEach(group.banks, (bank: QuizBank) => {
-          this.bankCard(bank)
-        }, (bank: QuizBank): string => bank.id)
-      }
-      .width('100%')
-    }, (group: BankGroup): string => `group-${group.name}`)
+        Row({ space: 8 }) {
+          Row({ space: 8 }) {
+            Text(this.collapsed.includes(group.name) ? '▸' : '▾')
+              .fontSize(16).fontColor(this.themeColors().TEXT_SUB)
+            Column({ space: 4 }) {
+              Text(group.name)
+                .fontSize(16).fontWeight(FontWeight.Medium).fontColor(this.themeColors().TEXT)
+                .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+              Text(`${group.banks.length} 个题库  ${group.total} 题`).fontSize(13).fontColor(this.themeColors().TEXT_SUB)
+            }.alignItems(HorizontalAlign.Start).layoutWeight(1)
+          }.layoutWeight(1).padding({ top: 6, bottom: 6 })
+          .onClick((): void => {
+            this.collapsed = this.collapsed.includes(group.name) ?
+              this.collapsed.filter((name: string): boolean => name !== group.name) : this.collapsed.concat([group.name]);
+          })
+          if (!this.selecting) {
+            Text('整组练习').fontSize(15).fontColor(this.themeColors().PRIMARY).padding(8)
+              .onClick((): void => {
+                if (this.repo.setPracticeScope('GROUP', group.name)) {
+                  this.repo.openPracticeTab = true;
+                  this.getUIContext().getRouter().back();
+                }
+              })
+            if (group.name !== DEFAULT_BANK_GROUP_NAME) {
+              Text('更多').fontSize(15).fontColor(this.themeColors().TEXT_SUB).padding(8)
+                .bindMenu([
+                  { value: '重命名分组', action: (): void => {
+                    this.selectedIds = group.banks.map((item: QuizBank): string => item.id);
+                    this.moveSelected(group.name, group.name);
+                  } },
+                  { value: '解散分组', action: (): void => this.dissolve(group) }
+                ])
+            }
+          }
+        }.width('100%')
+        if (!this.collapsed.includes(group.name)) {
+          ForEach(group.banks, (bank: QuizBank) => {
+            this.bankCard(bank)
+          }, (bank: QuizBank): string => bank.id)
+        }
+      }.width('100%')
+    }, (group: BankGroup): string => group.name)
   }
 
   @Builder
   bankCard(bank: QuizBank) {
     Column({ space: 10 }) {
       Row({ space: 8 }) {
+        if (this.selecting) {
+          Checkbox().select(this.selectedIds.includes(bank.id))
+            .selectedColor(this.themeColors().PRIMARY)
+            .onChange((checked: boolean): void => {
+              if (checked !== this.selectedIds.includes(bank.id)) { this.toggleSelected(bank.id); }
+            })
+        }
         Column({ space: 3 }) {
           Row({ space: 8 }) {
             Text(bank.name)
-              .fontSize(16)
+              .fontSize(16).maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis }).flexShrink(1)
               .fontWeight(FontWeight.Medium)
             if (bank.id === this.repo.activeBankId) {
               Text('当前')
-                .fontSize(11)
+                .flexShrink(0).fontSize(12)
                 .fontColor(this.themeColors().ON_BRAND)
                 .backgroundColor(this.themeColors().PRIMARY)
                 .borderRadius(6)
@@ -346,34 +431,41 @@ struct BankListPage {
       }
       .width('100%')
       .onClick((): void => {
+        if (this.selecting) { this.toggleSelected(bank.id); return; }
         router.pushUrl({ url: 'pages/BankDetailPage', params: { bankId: bank.id } });
       })
-      Row({ space: 8 }) {
-        if (bank.id !== this.repo.activeBankId) {
-          PillButton({ label: '设为当前', primary: false, isEnabled: true, onTap: (): void => {
-            this.repo.setActiveBank(bank.id);
-            this.tick += 1;
+      if (!this.selecting) {
+        Flex({ wrap: FlexWrap.Wrap, justifyContent: FlexAlign.Center }) {
+          if (bank.id !== this.repo.activeBankId) {
+            SmallChip({ label: '设为当前', active: false, onTap: (): void => {
+              this.repo.setActiveBank(bank.id);
+              this.tick += 1;
+            } })
+          }
+          SmallChip({ label: '移组', active: false, onTap: (): void => {
+            this.selectedIds = [bank.id];
+            this.moveSelected(bank.groupName);
           } })
-        }
-        PillButton({ label: '改名', primary: false, isEnabled: true, onTap: (): void => {
-          this.renamingBankId = bank.id;
-          this.renameText = bank.name;
-          this.showRename = true;
-        } })
-        PillButton({ label: '删除', primary: false, isEnabled: true, onTap: (): void => {
-          this.getUIContext().showAlertDialog({
-            message: `删除题库「${bank.name}」（${this.questionCount(bank)} 题）？不可恢复。`,
-            primaryButton: {
-              value: '删除',
-              action: (): void => {
-                this.repo.deleteBank(bank.id);
-                AiSingleQuestionCache.clearBank(this.context().filesDir, bank.id);
-                this.tick += 1;
-              }
-            },
-            secondaryButton: { value: '取消', action: (): void => {} }
-          });
-        } })
+          SmallChip({ label: '改名', active: false, onTap: (): void => {
+            this.renamingBankId = bank.id;
+            this.renameText = bank.name;
+            this.showRename = true;
+          } })
+          SmallChip({ label: '删除', active: false, onTap: (): void => {
+            this.getUIContext().showAlertDialog({
+              message: `删除题库「${bank.name}」（${this.questionCount(bank)} 题）？关联的待做笔记也会删除。不可恢复。`,
+              primaryButton: {
+                value: '删除',
+                action: (): void => {
+                  this.repo.deleteBank(bank.id);
+                  AiSingleQuestionCache.clearBank(this.context().filesDir, bank.id);
+                  this.tick += 1;
+                }
+              },
+              secondaryButton: { value: '取消', action: (): void => {} }
+            });
+          } })
+        }.width('100%')
       }
     }
     .padding(12)

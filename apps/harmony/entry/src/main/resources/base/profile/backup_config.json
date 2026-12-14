@@ -1,3 +1,7 @@
 {
-  "allowToBackupRestore": true
+  "allowToBackupRestore": true,
+  "excludes": [
+    "/data/storage/el2/base/files/misaka/ai_usage/",
+    "/data/storage/el2/base/haps/entry/files/misaka/ai_usage/"
+  ]
 }

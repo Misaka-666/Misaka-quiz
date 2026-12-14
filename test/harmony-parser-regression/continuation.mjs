@@ -6,12 +6,16 @@ import os from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { stripTypeScriptTypes } from 'node:module';
+import * as notes from '../../apps/harmony/entry/src/main/ets/state/PendingNotes.ts';
 import * as codec from '../../apps/harmony/entry/src/main/ets/state/ContinuationCodec.ts';
 import * as models from '../../apps/harmony/entry/src/main/ets/domain/Models.ts';
 import * as practice from '../../apps/harmony/entry/src/main/ets/state/PracticeSessionCore.ts';
 import * as exam from '../../apps/harmony/entry/src/main/ets/state/ExamSessionCore.ts';
+import * as groups from '../../apps/harmony/entry/src/main/ets/state/BankGroups.ts';
 import * as wrong from '../../apps/harmony/entry/src/main/ets/state/WrongBookOps.ts';
 import * as judgeRepair from '../../apps/harmony/entry/src/main/ets/state/JudgeResultRepair.ts';
+import { Journal } from '../../apps/harmony/entry/src/main/ets/state/CloudCodec.ts';
+import { CloudQueue } from '../../apps/harmony/entry/src/main/ets/state/CloudQueue.ts';
 
 const base = new URL('../../apps/harmony/entry/src/main/ets/state/', import.meta.url);
 function loadEts(name, dependencies, exported) {
@@ -27,8 +31,12 @@ const FileStore = {
   writeTextAtomic(dir, _name, text) { if (failSave) return false; memory.set(dir, JSON.parse(text)); return true; }
 };
 class AppSettings { static load() { return new AppSettings(); } practiceReciteModeEnabled = false; practiceOptionShuffleEnabled = true; }
+const { CloudSync } = loadEts('CloudSync.ets', { FileStore, Journal, CloudQueue, fileIo: {accessSync: () => false} }, ['CloudSync']);
 const { QuizRepository } = loadEts('QuizRepository.ets', {
-  ...codec, ...models, ...practice, ...exam, ...wrong, ...judgeRepair, FileStore, AppSettings,
+  CloudSync,
+  AiUsageStore: { init() {} },
+  createProfileBook: () => ({ connection: { key: 'fixture-secret' } }),
+  ...notes, ...codec, ...models, ...practice, ...exam, ...wrong, ...groups, ...judgeRepair, FileStore, AppSettings,
   promptAction: { showToast() {} }
 }, ['QuizRepository']);
 
@@ -85,6 +93,65 @@ const identityFiles = { async portableBanks(banks) { return banks; } };
   new QuizRepository().init({ filesDir: 'legacy-judge-restart' });
   assert.deepEqual(memory.get('legacy-judge-restart'), repairedState, '重复启动不再修正或写盘');
 }
+{
+  const r = repo('notes');
+  r.banks.push(bank('second'));
+  r.practice.toggleAnswer('B', false);
+  const revision = r.practice.revision;
+  assert.ok(r.setPendingNote('bank','q0',true));
+  assert.ok(r.setPendingNote('bank','q0',true));
+  assert.ok(r.setPendingNote('second','q0',true));
+  assert.equal(r.pendingNotes.length,2);
+  assert.equal(r.practice.revision,revision);
+  assert.deepEqual(r.practice.selectedAnswer,['B']);
+  assert.ok(!('pendingNotes' in r.continuationPayload()));
+  failSave = true;
+  assert.equal(r.setPendingNote('bank','q0',false),false);
+  assert.equal(r.setPendingNote('bank','q1',true),false);
+  assert.equal(r.pendingNotes.length,2);
+  assert.equal(r.hasPendingNote('bank','q0'),true);
+  failSave = false;
+  assert.ok(r.setPendingNote('bank','q0',false));
+  assert.ok(r.setPendingNote('bank','q0',true));
+  assert.deepEqual(r.pendingNotes.map(n=>n.bankId),['second','bank']);
+  r.practice.toggleCurrentFavorite();
+  r.practice.toggleCurrentFavorite();
+  const changed = bank().questions[0]; changed.question='已编辑';
+  assert.ok(r.practice.updateCurrentQuestion(changed));
+  assert.equal(notes.noteRows(r.pendingNotes,r.banks)[1].question.question,'已编辑');
+  r.practice.slashCurrent();
+  assert.equal(r.pendingNotes.length,2);
+  const restored = new QuizRepository(); restored.init({filesDir:'notes'});
+  assert.equal(restored.pendingNotes.length,2);
+  restored.deleteBank('second');
+  assert.deepEqual(restored.pendingNotes.map(n=>n.bankId),['bank']);
+}
+{
+  const r = repo('note-modes');
+  r.settings.resolvePreferredBatchGroupSize = () => 10;
+  const peer = bank('other:bank');
+  r.banks.push(peer);
+  const q = peer.questions[0];
+  const pool = practice.bankPoolSources(peer, () => false);
+  const favorite = new models.FavoriteQuestionEntry(peer.id,peer.name,q,1);
+  const wrong = new models.WrongQuestionEntry(peer.id,peer.name,q,['B'],'练习',1);
+  for (const start of [
+    () => r.practice.start(pool,[],false,practice.PRACTICE_MODE_BATCH,2,'GROUP','跨库'),
+    () => r.practice.start(pool,[],false,practice.PRACTICE_MODE_INSTANT,2,'GROUP','跨库',true),
+    () => r.startFavoritePractice([favorite]),
+    () => r.startWrongBookPractice([wrong],true,'错题本')
+  ]) {
+    assert.ok(start());
+    const session = r.practice;
+    const id = session.bankIdAt(session.index);
+    assert.ok(r.setPendingNote(id,session.currentQuestion().id,true));
+    assert.ok(r.hasPendingNote(peer.id,q.id));
+    assert.equal(r.hasPendingNote('bank',q.id),false);
+    assert.ok(r.setPendingNote(peer.id,q.id,false));
+    assert.equal(r.pendingNotes.length,0);
+    assert.equal(r.studyRecords.length,0);
+  }
+}
 const source = repo('source');
 source.practice.toggleAnswer('B', false); source.practice.submitQuestion(); source.practice.nextQuestion(); source.practice.toggleAnswer('A', false);
 const payload = source.continuationPayload();
@@ -92,6 +159,7 @@ assert.equal(payload.snapshot.shuffleEnabled, true);
 assert.equal(payload.wrongBook.length, 1);
 assert.equal(payload.banks.length, 1);
 assert.ok(!JSON.stringify(payload).includes('aiApiKey'));
+assert.ok(!JSON.stringify(payload).includes('fixture-secret'));
 const target = repo('target', bank('different'));
 const oldId = target.practice.sessionId;
 await target.acceptContinuation(received(payload), identityFiles, () => true);
@@ -212,6 +280,53 @@ try {
 } finally {
   for (const r of [source, target, restart, conflicting]) { if (r.practiceSaveTimer >= 0) clearTimeout(r.practiceSaveTimer); }
   await fsp.rm(temp, { recursive: true, force: true });
+}
+// 分组与接续共用存档。移动、改名和解散不能替换正在答的题。
+{
+  const r = repo('group-test', bank('a'));
+  r.banks.push(bank('b'), bank('c'));
+  const ids = ['a', 'b'];
+  const original = r.practice.snapshot();
+  const wrongEntries = r.banks.map(b => new models.WrongQuestionEntry(b.id, b.name, b.questions[0], ['B'], '练习', 100));
+  r.wrongBook = wrongEntries;
+  failSave = true;
+  assert.equal(r.moveBanks(ids, '甲组'), false);
+  assert.equal(r.banks[1].groupName, models.DEFAULT_BANK_GROUP_NAME);
+  assert.equal(r.wrongBook[1].bankName, '测试题库');
+  failSave = false;
+  assert.ok(r.moveBanks(ids, '甲组'));
+  assert.equal(r.wrongBook[1].bankName, '测试题库 2');
+  assert.ok(r.setPracticeScope('GROUP', '甲组'));
+  assert.equal(r.poolSources().length, 6);
+  assert.equal(r.activeBankId, 'a');
+  const afterMove = r.practice.snapshot();
+  assert.deepEqual({ ...afterMove, elapsedMs: original.elapsedMs }, original);
+  r.practiceSequentialProgress = { 'BANK:a': 2, 'GROUP:甲组': 5 };
+  r.practice.startSequential(r.poolSources(), [], 4, practice.SEQUENTIAL_START_FIRST, 1,
+    r.sequentialProgressKey(), 0, practice.PRACTICE_MODE_INSTANT, 10, '甲组', 'GROUP');
+  r.savedPractices = [r.practice.snapshot()];
+  assert.ok(r.moveBanks(ids, '乙组', '甲组'));
+  const loaded = new QuizRepository();
+  loaded.init({ filesDir: 'group-test' });
+  assert.equal(loaded.practiceLabel(), '乙组');
+  assert.equal(loaded.sequentialProgressValue(), 5);
+  assert.equal(loaded.practice.sequentialKey(), 'GROUP:乙组');
+  assert.equal(loaded.savedPractices[0].sequentialBankId, 'GROUP:乙组');
+  assert.equal(loaded.practice.bankIdAt(3), 'b');
+  assert.ok(loaded.moveBanks(['b'], '丙组'));
+  assert.equal(loaded.sequentialProgressValue(), 2);
+  loaded.settings.wrongBookScopeMode = wrong.WRONG_BOOK_SCOPE_GROUP;
+  loaded.settings.wrongBookScopeGroupName = models.DEFAULT_BANK_GROUP_NAME;
+  loaded.clearWrongBookForScope();
+  assert.deepEqual(loaded.wrongBook.map(e => e.bankId), ['a', 'b']);
+  loaded.clearWrongBookForScope();
+  assert.equal(loaded.wrongBook.length, 2);
+  assert.ok(loaded.moveBanks(['a'], models.DEFAULT_BANK_GROUP_NAME));
+  assert.equal(loaded.practiceScopeType, 'BANK');
+  assert.equal(loaded.practice.sequentialKey(), null);
+  assert.equal(loaded.savedPractices[0].sequentialBankId, '');
+  assert.equal(loaded.practice.questions.length, 4);
+  assert.deepEqual(loaded.practiceSequentialProgress, { 'BANK:a': 2 });
 }
 const deleteRepo = repo('deleteCheck');
 deleteRepo.savedPractices = [structuredClone(payload.snapshot)];

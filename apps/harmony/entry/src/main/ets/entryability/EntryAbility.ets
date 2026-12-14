@@ -155,12 +155,14 @@ export default class EntryAbility extends UIAbility {
   }
 
   onForeground(): void {
+    QuizRepository.getInstance().cloud.sync(false);
     // Ability has brought to foreground
     hilog.info(DOMAIN, 'testTag', '%{public}s', 'Ability onForeground');
   }
 
   onBackground(): void {
-    QuizRepository.getInstance().persist();
+    const repo = QuizRepository.getInstance();
+    if (repo.persist() && repo.cloud.pending() > 0) { repo.cloud.sync(false); }
     // Ability has back to background
     hilog.info(DOMAIN, 'testTag', '%{public}s', 'Ability onBackground');
   }

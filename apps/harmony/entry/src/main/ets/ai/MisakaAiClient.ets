@@ -5,8 +5,10 @@
  * 纯逻辑（载荷/解析/错误文案）全部在 AiCodec.ts/AiSse.ts/AiSuggestions.ts，Node 可测。
  * 流式错误体：dataReceive 期间保留前 8KB 原文（SSE 累积器会忽略非 data 行，不冲突）。
  */
-import { SettingsStore } from '../state/SettingsStore';
-import { KEY_AI_THINKING_LEVEL } from '../state/AppSettings';
+import { AiConnection } from './AiProfiles';
+import { AiUsageStore, UsageRequest } from './AiUsageStore';
+import { parseUsage, UsageTokens } from './AiUsage';
+import { aiHeaders, geminiEndpoint, geminiBody, geminiOutput, appendGeminiModels } from './Gemini';
 import { http } from '@kit.NetworkKit';
 import { util } from '@kit.ArkTS';
 import { BusinessError } from '@kit.BasicServicesKit';
@@ -38,133 +40,173 @@ function clampInt(value: number, min: number, max: number): number {
 function describeNetworkError(err: Object): string {
   const be = err as BusinessError;
   const code = typeof be.code === 'number' ? be.code : 0;
-  const message = typeof be.message === 'string' ? be.message : String(err);
   if (code === 2300028) {
     return AI_TIMEOUT_MESSAGE;
   }
   if (code === 2300006 || code === 2300007) {
     return '无法连接 AI 接口域名，请检查 API 地址或网络。';
   }
-  // ponytail: 只映射 curl 系 23000xx 常见码，其余带原始 message 抛出
-  return `AI 网络请求失败：${message.length > 0 ? message : '请检查接口地址和网络'}`;
+  if (code === 2300047) { return '接口要求跳转，请直接填写最终的 HTTPS 地址。'; }
+  return 'AI 网络请求失败，请检查接口地址和网络。';
 }
 
-function isPlainError(err: Object): boolean {
-  return err instanceof Error;
+function aiRequestError(err: Object): Error {
+  if (err instanceof Error && typeof (err as BusinessError).code !== 'number') { return err; }
+  return new Error(describeNetworkError(err));
+}
+
+function usageFromError(raw: string, gemini: boolean): UsageTokens | null {
+  try {
+    const parsed = JSON.parse(raw) as Record<string, Object>;
+    return parseUsage(parsed[gemini ? 'usageMetadata' : 'usage'], gemini);
+  } catch (_) { return null; }
 }
 
 export class MisakaAiClient {
-  static async testConnection(apiBaseUrl: string, apiKey: string, modelName: string,
-    timeoutSeconds: number, thinkingLevel: string = SettingsStore.getString(KEY_AI_THINKING_LEVEL, 'default')): Promise<string> {
-    validateAiConfig(apiBaseUrl, apiKey, modelName);
-    const content = await MisakaAiClient.requestOnce(apiBaseUrl, apiKey, modelName,
+  static async listGeminiModels(config: AiConnection, timeoutSeconds: number): Promise<string[]> {
+    if (!config.key || config.provider !== 'Gemini') { throw new Error('请先填写 Gemini API Key。'); }
+    const models: string[] = [];
+    const seen = new Set<string>();
+    let token = '';
+    do {
+      if (seen.has(token)) { throw new Error('模型列表分页异常，可手动输入。'); }
+      seen.add(token);
+      const endpoint = geminiEndpoint(config, false, true, token);
+      const client = http.createHttp();
+      try {
+        const response = await client.request(endpoint, {
+          method: http.RequestMethod.GET, header: aiHeaders(config, false), usingCache: false, maxRedirects: 0,
+          expectDataType: http.HttpDataType.STRING, connectTimeout: 15000,
+          readTimeout: clampInt(timeoutSeconds, 15, 180) * 1000
+        });
+        if (response.responseCode !== 200) { throw new Error(formatAiHttpError(response.responseCode, '')); }
+        token = appendGeminiModels(response.result as string, models);
+      } catch (err) {
+        throw aiRequestError(err);
+      } finally { client.destroy(); }
+    } while (token);
+    if (!models.length) { throw new Error('没有可用的生成模型，可手动输入。'); }
+    return models;
+  }
+
+  static async testConnection(config: AiConnection,
+    timeoutSeconds: number): Promise<string> {
+    validateAiConfig(config.baseUrl, config.key, config.model);
+    const content = await MisakaAiClient.requestOnce(config,
       '你是 Misaka Quiz 的接口连通性测试助手，只返回简短确认。',
       '请只回复 JSON：{"ok":true,"message":"connected"}',
-      timeoutSeconds, null, thinkingLevel);
+      timeoutSeconds, AiUsageStore.begin(config, '测试连接'));
     return content.trim().length === 0 ? '连接成功。' : `连接成功：${content.substring(0, 40)}`;
   }
 
-  static async reviewQuestions(apiBaseUrl: string, apiKey: string, modelName: string,
+  static async reviewQuestions(config: AiConnection,
     questions: Question[], timeoutSeconds: number): Promise<AiReviewSuggestion[]> {
-    validateAiConfig(apiBaseUrl, apiKey, modelName);
+    validateAiConfig(config.baseUrl, config.key, config.model);
     if (questions.length === 0) {
       return [];
     }
-    const content = await MisakaAiClient.requestOnce(apiBaseUrl, apiKey, modelName,
-      AI_REVIEW_SYSTEM_PROMPT, reviewUserPayload(questions), timeoutSeconds, null);
+    const content = await MisakaAiClient.requestOnce(config,
+      AI_REVIEW_SYSTEM_PROMPT, reviewUserPayload(questions), timeoutSeconds, AiUsageStore.begin(config, '导入核对'));
     return parseReviewSuggestions(content);
   }
 
-  static async generateAnalysis(apiBaseUrl: string, apiKey: string, modelName: string,
+  static async generateAnalysis(config: AiConnection,
     questions: Question[], timeoutSeconds: number): Promise<AiAnalysisSuggestion[]> {
-    validateAiConfig(apiBaseUrl, apiKey, modelName);
+    validateAiConfig(config.baseUrl, config.key, config.model);
     if (questions.length === 0) {
       return [];
     }
-    const content = await MisakaAiClient.requestOnce(apiBaseUrl, apiKey, modelName,
-      AI_ANALYSIS_SYSTEM_PROMPT, analysisUserPayload(questions), timeoutSeconds, null);
+    const content = await MisakaAiClient.requestOnce(config,
+      AI_ANALYSIS_SYSTEM_PROMPT, analysisUserPayload(questions), timeoutSeconds, AiUsageStore.begin(config, '导入补解析'));
     return parseAnalysisSuggestions(content);
   }
 
   /** 流式补解析：resolve 于 onDone（fullContent），reject 于错误 */
-  static generateAnalysisStreaming(apiBaseUrl: string, apiKey: string, modelName: string,
+  static async generateAnalysisStreaming(config: AiConnection,
     questions: Question[], callback: AiStreamCallback, timeoutSeconds: number): Promise<string> {
-    validateAiConfig(apiBaseUrl, apiKey, modelName);
+    validateAiConfig(config.baseUrl, config.key, config.model);
     if (questions.length === 0) {
       callback.onDone('');
       return Promise.resolve('');
     }
-    return MisakaAiClient.requestStream(apiBaseUrl, apiKey, modelName,
-      AI_ANALYSIS_SYSTEM_PROMPT, analysisUserPayload(questions), callback, timeoutSeconds);
+    return MisakaAiClient.requestStream(config,
+      AI_ANALYSIS_SYSTEM_PROMPT, analysisUserPayload(questions), callback, timeoutSeconds, AiUsageStore.begin(config, '导入补解析'));
   }
 
-  static async analyzeSingleQuestion(apiBaseUrl: string, apiKey: string, modelName: string,
+  static async analyzeSingleQuestion(config: AiConnection,
     question: Question, userAnswer: string[], onReasoning: (chunk: string) => void,
-    timeoutSeconds: number): Promise<AiSingleQuestionAnalysis> {
-    validateAiConfig(apiBaseUrl, apiKey, modelName);
-    const content = await MisakaAiClient.requestStream(apiBaseUrl, apiKey, modelName,
+    timeoutSeconds: number, bankId: string, bankName: string): Promise<AiSingleQuestionAnalysis> {
+    validateAiConfig(config.baseUrl, config.key, config.model);
+    const content = await MisakaAiClient.requestStream(config,
       AI_SINGLE_QUESTION_ANALYSIS_SYSTEM_PROMPT, singleQuestionUserPayload(question, userAnswer),
-      new AiStreamCallback(onReasoning, (): void => {}, (): void => {}), timeoutSeconds, 15);
+      new AiStreamCallback(onReasoning, (): void => {}, (): void => {}), timeoutSeconds,
+      AiUsageStore.begin(config, '单题解析', bankId, bankName), 15);
     const optionKeys = question.type === QuestionType.SINGLE || question.type === QuestionType.MULTIPLE
       ? question.options.map((option: Option): string => option.key.trim().toUpperCase()) : [];
     const result = parseSingleQuestionAnalysis(content, question.id, optionKeys);
     if (result.questionId !== question.id) {
       throw new Error('AI 返回的解析与当前题目不匹配。');
     }
+    result.sourceModel = config.model;
     return result;
   }
 
-  static async freeAsk(apiBaseUrl: string, apiKey: string, modelName: string, question: Question,
-    userQuestion: string, timeoutSeconds: number): Promise<string> {
-    validateAiConfig(apiBaseUrl, apiKey, modelName);
+  static async freeAsk(config: AiConnection, question: Question,
+    userQuestion: string, timeoutSeconds: number, bankId: string, bankName: string): Promise<string> {
+    validateAiConfig(config.baseUrl, config.key, config.model);
     MisakaAiClient.requireAskText(userQuestion);
-    return MisakaAiClient.requestOnce(apiBaseUrl, apiKey, modelName,
-      AI_FREE_ASK_SYSTEM_PROMPT, freeAskUserPayload(question, userQuestion), timeoutSeconds, null);
+    return MisakaAiClient.requestOnce(config,
+      AI_FREE_ASK_SYSTEM_PROMPT, freeAskUserPayload(question, userQuestion), timeoutSeconds,
+      AiUsageStore.begin(config, '问 AI', bankId, bankName));
   }
 
-  static freeAskStreaming(apiBaseUrl: string, apiKey: string, modelName: string, question: Question,
-    userQuestion: string, callback: AiStreamCallback, timeoutSeconds: number): Promise<string> {
-    validateAiConfig(apiBaseUrl, apiKey, modelName);
+  static async freeAskStreaming(config: AiConnection, question: Question,
+    userQuestion: string, callback: AiStreamCallback, timeoutSeconds: number,
+    bankId: string, bankName: string): Promise<string> {
+    validateAiConfig(config.baseUrl, config.key, config.model);
     MisakaAiClient.requireAskText(userQuestion);
-    return MisakaAiClient.requestStream(apiBaseUrl, apiKey, modelName,
-      AI_FREE_ASK_SYSTEM_PROMPT, freeAskUserPayload(question, userQuestion), callback, timeoutSeconds);
+    return MisakaAiClient.requestStream(config,
+      AI_FREE_ASK_SYSTEM_PROMPT, freeAskUserPayload(question, userQuestion), callback, timeoutSeconds,
+      AiUsageStore.begin(config, '问 AI', bankId, bankName));
   }
 
-  static async analyzeBank(apiBaseUrl: string, apiKey: string, modelName: string,
-    questions: Question[], bankName: string, timeoutSeconds: number): Promise<AiBankAnalysis> {
-    validateAiConfig(apiBaseUrl, apiKey, modelName);
+  static async analyzeBank(config: AiConnection,
+    questions: Question[], bankName: string, timeoutSeconds: number, bankId: string): Promise<AiBankAnalysis> {
+    validateAiConfig(config.baseUrl, config.key, config.model);
     if (questions.length === 0) {
       throw new Error('题库为空');
     }
     const request = bankAnalysisUserPayload(questions, bankName);
-    const content = await MisakaAiClient.requestOnce(apiBaseUrl, apiKey, modelName,
-      AI_BANK_ANALYSIS_SYSTEM_PROMPT, request.userPayload, timeoutSeconds, null);
+    const content = await MisakaAiClient.requestOnce(config,
+      AI_BANK_ANALYSIS_SYSTEM_PROMPT, request.userPayload, timeoutSeconds,
+      AiUsageStore.begin(config, '题库分析', bankId, bankName));
     return parseBankAnalysis(content);
   }
 
   /** 流式题库分析：resolve 流式全文（调用方负责 parseBankAnalysis 与缓存，对齐 Android launchBankAnalysis 分工） */
-  static analyzeBankStreaming(apiBaseUrl: string, apiKey: string, modelName: string,
+  static async analyzeBankStreaming(config: AiConnection,
     questions: Question[], bankName: string, callback: AiStreamCallback,
-    timeoutSeconds: number): Promise<string> {
-    validateAiConfig(apiBaseUrl, apiKey, modelName);
+    timeoutSeconds: number, bankId: string): Promise<string> {
+    validateAiConfig(config.baseUrl, config.key, config.model);
     if (questions.length === 0) {
       return Promise.reject(new Error('题库为空'));
     }
     const request = bankAnalysisUserPayload(questions, bankName);
-    return MisakaAiClient.requestStream(apiBaseUrl, apiKey, modelName,
-      AI_BANK_ANALYSIS_SYSTEM_PROMPT, request.userPayload, callback, timeoutSeconds);
+    return MisakaAiClient.requestStream(config,
+      AI_BANK_ANALYSIS_SYSTEM_PROMPT, request.userPayload, callback, timeoutSeconds,
+      AiUsageStore.begin(config, '题库分析', bankId, bankName));
   }
 
-  static async refactorQuestions(apiBaseUrl: string, apiKey: string, modelName: string,
+  static async refactorQuestions(config: AiConnection,
     rawText: string, answerText: string, currentQuestions: Question[], warnings: string[],
     timeoutSeconds: number): Promise<AiRefactorResult> {
-    validateAiConfig(apiBaseUrl, apiKey, modelName);
+    validateAiConfig(config.baseUrl, config.key, config.model);
     if (rawText.trim().length === 0) {
       throw new Error('AI 重构需要原始文本。');
     }
-    const content = await MisakaAiClient.requestOnce(apiBaseUrl, apiKey, modelName,
+    const content = await MisakaAiClient.requestOnce(config,
       AI_REFACTOR_SYSTEM_PROMPT,
-      refactorUserPayload(rawText, answerText, currentQuestions, warnings), timeoutSeconds, null);
+      refactorUserPayload(rawText, answerText, currentQuestions, warnings), timeoutSeconds, AiUsageStore.begin(config, '导入重构'));
     return parseRefactorResult(content);
   }
 
@@ -174,51 +216,57 @@ export class MisakaAiClient {
     }
   }
 
-  private static async requestOnce(apiBaseUrl: string, apiKey: string, modelName: string,
+  private static async requestOnce(config: AiConnection,
     systemPrompt: string, userPayload: string, timeoutSeconds: number,
-    maxTokens: number | null, thinkingLevel: string = SettingsStore.getString(KEY_AI_THINKING_LEVEL, 'default')): Promise<string> {
-    const endpoint = normalizeChatEndpoint(apiBaseUrl);
+    request: UsageRequest): Promise<string> {
+    const gemini = config.provider === 'Gemini';
+    const endpoint = gemini ? geminiEndpoint(config, false) : normalizeChatEndpoint(config.baseUrl);
     const timeoutMillis = clampInt(timeoutSeconds, 15, 180) * 1000;
+    let tokens: UsageTokens | null = null;
+    const body = gemini ? geminiBody(config, systemPrompt, userPayload, false) :
+      buildChatRequestBody(config.model, systemPrompt, userPayload, null, false, config.thinking);
     const client: http.HttpRequest = http.createHttp();
+    const onUsage = (raw: Object): void => { tokens = parseUsage(raw, gemini); };
     try {
       const response: http.HttpResponse = await client.request(endpoint, {
         method: http.RequestMethod.POST,
-        header: {
-          'Content-Type': 'application/json; charset=utf-8',
-          'Accept': 'application/json',
-          'Authorization': `Bearer ${apiKey.trim()}`
-        },
-        extraData: buildChatRequestBody(modelName, systemPrompt, userPayload, maxTokens, false, thinkingLevel),
+        header: aiHeaders(config, false),
+        extraData: body,
         expectDataType: http.HttpDataType.STRING,
-        usingCache: false,
+        usingCache: false, maxRedirects: 0,
         connectTimeout: Math.min(timeoutMillis, 30000),
         readTimeout: timeoutMillis
       });
+      const raw = typeof response.result === 'string' ? response.result : '';
       if (response.responseCode < 200 || response.responseCode >= 300) {
-        const body = typeof response.result === 'string' ? response.result : '';
-        throw new Error(formatAiHttpError(response.responseCode, body));
+        tokens = usageFromError(raw, gemini);
+        throw new Error(formatAiHttpError(response.responseCode, gemini ? '' : raw.split(config.key).join('***')));
       }
-      return contentFromChatResponse(response.result as string);
+      return gemini ? geminiOutput(raw, false, onUsage).text : contentFromChatResponse(raw, onUsage);
     } catch (err) {
-      if (isPlainError(err)) {
-        throw err as Error;
-      }
-      throw new Error(describeNetworkError(err));
+      throw aiRequestError(err);
     } finally {
+      AiUsageStore.finish(request, tokens);
       client.destroy();
     }
   }
 
-  private static requestStream(apiBaseUrl: string, apiKey: string, modelName: string,
+  private static requestStream(config: AiConnection,
     systemPrompt: string, userPayload: string, callback: AiStreamCallback,
-    timeoutSeconds: number, minTimeoutSeconds: number = 30): Promise<string> {
-    const endpoint = normalizeChatEndpoint(apiBaseUrl);
+    timeoutSeconds: number, request: UsageRequest, minTimeoutSeconds: number = 30,
+    includeUsage: boolean = true): Promise<string> {
+    const gemini = config.provider === 'Gemini';
+    const endpoint = gemini ? geminiEndpoint(config, true) : normalizeChatEndpoint(config.baseUrl);
     const timeoutMillis = clampInt(timeoutSeconds, minTimeoutSeconds, 300) * 1000;
+    const askUsage = includeUsage && !gemini && config.provider !== 'DeepSeek';
+    const body = gemini ? geminiBody(config, systemPrompt, userPayload, true) :
+      buildChatRequestBody(config.model, systemPrompt, userPayload, null, true, config.thinking, askUsage);
     return new Promise<string>((resolve: (v: string) => void, reject: (e: Error) => void) => {
       const client: http.HttpRequest = http.createHttp();
       const decoder = util.TextDecoder.create('utf-8');
-      const accumulator = new AiSseAccumulator(callback);
+      const accumulator = new AiSseAccumulator(callback, gemini);
       let responseCode = 0;
+      let ended = false;
       let rawErrorBody = '';
       let settled = false;
       let watchdogId = -1;
@@ -252,6 +300,7 @@ export class MisakaAiClient {
         }
         settled = true;
         cleanup();
+        AiUsageStore.finish(request, accumulator.usage);
         reject(new Error(message));
       };
       const finalize = (): void => {
@@ -259,50 +308,58 @@ export class MisakaAiClient {
           return;
         }
         if (responseCode >= 300) {
-          fail(formatAiHttpError(responseCode, rawErrorBody));
+          accumulator.usage = accumulator.usage ?? usageFromError(rawErrorBody, gemini);
+          if (askUsage && (responseCode === 400 || responseCode === 422) && !accumulator.generated &&
+            !accumulator.usage && /stream_options|include_usage/i.test(rawErrorBody) &&
+            /unknown|unsupported|not supported|unrecognized|not permitted|not allowed|unexpected|extra_forbidden|不支持|未知参数/i.test(rawErrorBody)) {
+            // 仅在发送正文前明确拒绝参数时重试一次，两次协商只结算一次。
+            settled = true;
+            cleanup();
+            MisakaAiClient.requestStream(config, systemPrompt, userPayload, callback, timeoutSeconds,
+              request, minTimeoutSeconds, false).then(resolve, reject);
+            return;
+          }
+          fail(formatAiHttpError(responseCode, gemini ? '' : rawErrorBody.split(config.key).join('***')));
           return;
         }
-        const full = accumulator.finish();
+        let full: string;
+        try {
+          accumulator.push(decoder.decodeToString(new Uint8Array(0), { stream: false }));
+          full = accumulator.finish();
+        } catch (err) { fail((err as Error).message); return; }
         if (full.length === 0) {
           fail('AI 流式返回内容为空，请检查模型名称或接口兼容性。');
           return;
         }
         settled = true;
         cleanup();
+        AiUsageStore.finish(request, accumulator.usage);
         resolve(full);
       };
       client.on('dataReceive', (chunk: ArrayBuffer): void => {
+        if (settled) { return; }
         armWatchdog();
-        const text: string = decoder.decodeWithStream(new Uint8Array(chunk), { stream: true });
+        const text: string = decoder.decodeToString(new Uint8Array(chunk), { stream: true });
         if (rawErrorBody.length < 8192) {
-          rawErrorBody += text;
+          rawErrorBody += text.slice(0, 8192 - rawErrorBody.length);
         }
-        accumulator.push(text);
+        try { accumulator.push(text); } catch (err) { fail((err as Error).message); }
       });
       client.on('dataEnd', (): void => {
-        if (responseCode === 0) {
-          // 头事件 Promise 可能晚于 dataEnd 一个微任务（极端调度），推迟一轮再定稿
-          setTimeout((): void => {
-            finalize();
-          }, 0);
-        } else {
-          finalize();
-        }
+        ended = true;
+        if (responseCode !== 0) { finalize(); }
       });
       armWatchdog();
       client.requestInStream(endpoint, {
         method: http.RequestMethod.POST,
-        header: {
-          'Content-Type': 'application/json; charset=utf-8',
-          'Accept': 'text/event-stream',
-          'Authorization': `Bearer ${apiKey.trim()}`
-        },
-        extraData: buildChatRequestBody(modelName, systemPrompt, userPayload, null, true, SettingsStore.getString(KEY_AI_THINKING_LEVEL, 'default')),
-        usingCache: false,
+        header: aiHeaders(config, true),
+        extraData: body,
+        usingCache: false, maxRedirects: 0,
         connectTimeout: Math.min(timeoutMillis, 30000),
         readTimeout: timeoutMillis
       }).then((code: number): void => {
         responseCode = code;
+        if (ended) { finalize(); }
       }).catch((err: BusinessError): void => {
         fail(describeNetworkError(err));
       });

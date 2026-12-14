@@ -16,6 +16,7 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 export const KEY_PRACTICE_NEXT_REQUIRES_RESULT = 'practice_next_requires_result';
 export const KEY_REMEMBER_PRACTICE_SETTINGS = 'remember_practice_settings';
 export const KEY_SWIPE_NAVIGATION_ENABLED = 'swipe_navigation_enabled';
+export const KEY_QUESTION_SHEET_RATIO = 'question_sheet_ratio';
 export const KEY_PRACTICE_AUTO_SUBMIT_ENABLED = 'practice_auto_submit_enabled';
 export const KEY_PRACTICE_AUTO_NEXT_ENABLED = 'practice_auto_next_enabled';
 export const KEY_PRACTICE_BATCH_AUTO_NEXT_ENABLED = 'practice_batch_auto_next_enabled';
@@ -177,6 +178,7 @@ export class AppSettings {
   practiceNextRequiresResult = false;
   rememberPracticeSettingsEnabled = true;
   swipeNavigationEnabled = true;
+  questionSheetRatio = -1; // -1 用默认宽度，0 收起，正数为左栏占比。
   practiceAutoSubmitEnabled = true;
   practiceAutoNextEnabled = false;
   practiceBatchAutoNextEnabled = false;
@@ -234,6 +236,7 @@ export class AppSettings {
     s.practiceNextRequiresResult = SettingsStore.getBool(KEY_PRACTICE_NEXT_REQUIRES_RESULT, false);
     s.rememberPracticeSettingsEnabled = SettingsStore.getBool(KEY_REMEMBER_PRACTICE_SETTINGS, true);
     s.swipeNavigationEnabled = SettingsStore.getBool(KEY_SWIPE_NAVIGATION_ENABLED, true);
+    s.questionSheetRatio = SettingsStore.getNumber(KEY_QUESTION_SHEET_RATIO, -1);
     s.practiceAutoSubmitEnabled = SettingsStore.getBool(KEY_PRACTICE_AUTO_SUBMIT_ENABLED, true);
     s.practiceAutoNextEnabled = SettingsStore.getBool(KEY_PRACTICE_AUTO_NEXT_ENABLED, false);
     s.practiceBatchAutoNextEnabled = SettingsStore.getBool(KEY_PRACTICE_BATCH_AUTO_NEXT_ENABLED, false);

@@ -3,7 +3,7 @@
  * 及智能复习排期（nextReviewLevelAfterCorrect / nextReviewTimeForLevel / nextDayStart）。
  * M5 补充：作用域过滤 / 到期判定 / 手动掌握（markWrongQuestionMastered）/ 今日复习排序。纯数组变换，Node 可测。
  */
-import { Question, QuizBank, WrongQuestionEntry, WrongStatus, DEFAULT_BANK_GROUP_NAME } from '../domain/Models';
+import { Question, QuizBank, WrongQuestionEntry, WrongStatus, normalizeBankGroupName } from '../domain/Models';
 
 const DAY_MILLIS = 24 * 60 * 60 * 1000;
 
@@ -157,13 +157,11 @@ export function filterWrongEntriesByScope(
     return entries.filter((entry): boolean => entry.bankId === activeBankId);
   }
   if (mode === WRONG_BOOK_SCOPE_GROUP) {
-    const group = groupName.trim().length > 0 ? groupName.trim() : DEFAULT_BANK_GROUP_NAME;
-    if (group === DEFAULT_BANK_GROUP_NAME) {
-      return entries.slice();
-    }
+    const group = groupName.trim();
+    if (group.length === 0) { return []; }
     const ids = new Set<string>();
     for (const bank of banks) {
-      if (bank.groupName === group) {
+      if (normalizeBankGroupName(bank.groupName) === group) {
         ids.add(bank.id);
       }
     }
@@ -171,11 +169,11 @@ export function filterWrongEntriesByScope(
   }
   if (mode === WRONG_BOOK_SCOPE_BANK) {
     if (bankId.length === 0) {
-      return entries.slice();
+      return [];
     }
     return entries.filter((entry): boolean => entry.bankId === bankId);
   }
-  return entries.slice();
+  return mode === WRONG_BOOK_SCOPE_ALL_BANKS ? entries.slice() : [];
 }
 
 export function wrongBookScopeLabel(

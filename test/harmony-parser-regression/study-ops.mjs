@@ -15,6 +15,9 @@ const {
   WRONG_SORT_RECENT, WRONG_SORT_COUNT, WRONG_SORT_MASTERY, WRONG_SORT_RANDOM
 } = await import(new URL(`${base}/state/WrongBookOps.ts`, import.meta.url));
 
+const { bankGroups, movedBanks, updatedGroupProgress, groupNameError } =
+  await import(new URL(`${base}/state/BankGroups.ts`, import.meta.url));
+
 // ---------- 造题 ----------
 function q(id, stem, options, answer, analysis) {
   const question = new Question(id, QuestionType.SINGLE, stem);
@@ -23,7 +26,7 @@ function q(id, stem, options, answer, analysis) {
   question.analysis = analysis ?? '';
   return question;
 }
-const bank1 = new QuizBank('b1', 'C1 题库', '默认组');
+const bank1 = new QuizBank('b1', 'C1 题库', DEFAULT_BANK_GROUP_NAME);
 bank1.questions = [
   q('q1', '以下哪个是箭头函数', [new Option('A', '=>'), new Option('B', '+=')], ['A'], '箭头函数即 lambda'),
   q('q2', 'TCP 三次握手', [new Option('A', 'syn'), new Option('B', 'ack')], ['B'], '')
@@ -31,6 +34,26 @@ bank1.questions = [
 const bank2 = new QuizBank('b2', 'C2 题库', '分组X');
 bank2.questions = [q('q1', '同 ID 题干：箭头', undefined, ['B'], '跨库同 ID 不串')];
 const banks = [bank1, bank2];
+
+{
+  const copy = new QuizBank('b4', bank1.name, '其他组');
+  copy.questions = bank2.questions;
+  const moved = movedBanks([...banks, copy], ['b1', 'b4'], '分组X');
+  assert.deepEqual(moved.map(b => b.name), [bank1.name, bank2.name, bank1.name + ' 2']);
+  assert.equal(moved[0].questions, bank1.questions);
+  assert.equal(bank1.groupName, DEFAULT_BANK_GROUP_NAME);
+  assert.equal(groupNameError(moved, '  分组X '), '分组名称已存在');
+  assert.ok(groupNameError(moved, '   '));
+  assert.ok(groupNameError(moved, DEFAULT_BANK_GROUP_NAME));
+  assert.equal(groupNameError(moved, '新组'), '');
+  const groups = bankGroups(moved);
+  assert.equal(groups.length, 1);
+  assert.equal(groups[0].total, 4);
+  assert.equal(bankGroups(moved, new Map([['b2', 1], ['b4', 2]]))[0].total, 3);
+  assert.deepEqual(updatedGroupProgress({'BANK:b1': 6, 'GROUP:原组': 8, 'GROUP:其他组': 3}, groups, '原组', '分组X'),
+    {'BANK:b1': 6, 'GROUP:分组X': 3});
+  assert.equal(bankGroups(movedBanks(moved, moved.map(b => b.id), DEFAULT_BANK_GROUP_NAME))[0].name, DEFAULT_BANK_GROUP_NAME);
+}
 
 // ---------- 搜索：字段命中 / AND / 标点归一 / 空关键字 ----------
 let rs = searchQuestions(banks, 'b1', '箭头', SEARCH_SCOPE_ACTIVE);
@@ -95,10 +118,10 @@ assert.equal(filterWrongEntriesByScope(wAll, banks, 'b1', WRONG_BOOK_SCOPE_CURRE
 assert.equal(filterWrongEntriesByScope(wAll, banks, null, WRONG_BOOK_SCOPE_CURRENT_BANK, '', '').length, 0, '无当前库为空');
 assert.equal(filterWrongEntriesByScope(wAll, banks, 'b1', WRONG_BOOK_SCOPE_ALL_BANKS, '', '').length, 3, '全部=3');
 assert.equal(filterWrongEntriesByScope(wAll, banks, 'b1', WRONG_BOOK_SCOPE_GROUP, '分组X', '').length, 1, '分组X=1');
-assert.equal(filterWrongEntriesByScope(wAll, banks, 'b1', WRONG_BOOK_SCOPE_GROUP, '', '').length, 3, '空分组名回退全部');
-assert.equal(filterWrongEntriesByScope(wAll, banks, 'b1', WRONG_BOOK_SCOPE_GROUP, DEFAULT_BANK_GROUP_NAME, '').length, 3, '未分组回退全部');
+assert.equal(filterWrongEntriesByScope(wAll, banks, 'b1', WRONG_BOOK_SCOPE_GROUP, '', '').length, 0, '无效组名不扩大范围');
+assert.equal(filterWrongEntriesByScope(wAll, banks, 'b1', WRONG_BOOK_SCOPE_GROUP, DEFAULT_BANK_GROUP_NAME, '').length, 2, '未分组不含分组X');
 assert.equal(filterWrongEntriesByScope(wAll, banks, 'b1', WRONG_BOOK_SCOPE_BANK, '', 'b2').length, 1, '指定题库=1');
-assert.equal(filterWrongEntriesByScope(wAll, banks, 'b1', WRONG_BOOK_SCOPE_BANK, '', '').length, 3, '空库 id 回退全部');
+assert.equal(filterWrongEntriesByScope(wAll, banks, 'b1', WRONG_BOOK_SCOPE_BANK, '', '').length, 0, '无效库 id 不扩大范围');
 
 assert.equal(wrongBookScopeLabel(banks, 'C1 题库', WRONG_BOOK_SCOPE_CURRENT_BANK, '', ''), '当前题库');
 assert.equal(wrongBookScopeLabel(banks, 'C1 题库', WRONG_BOOK_SCOPE_ALL_BANKS, '', ''), '全部题库');

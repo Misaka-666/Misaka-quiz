@@ -268,6 +268,40 @@ const session = new PracticeSessionCore(host);
 const pool = bankPoolSources(bank, host.isSlashed);
 assert.equal(pool.length, 6, '未斩题时池=全部');
 
+// 两库同题号。即使组名与特殊来源相同，整组练习仍按普通练习记账。
+{
+  const second = new QuizBank('b2', '另一个库', '收藏夹');
+  second.questions = [bank.questions[0], bank.questions[1]];
+  const h = new FakeHost(bank);
+  h.banks = () => [bank, second];
+  const groupPool = [pool[0], ...bankPoolSources(second, h.isSlashed)];
+  const first = new PracticeSessionCore(h);
+  assert.ok(first.startSequential(groupPool, [], 2, SEQUENTIAL_START_LAST, 1, 'GROUP:收藏夹', 0,
+    PRACTICE_MODE_INSTANT, 10, '收藏夹', 'GROUP'));
+  assert.ok(first.canSlashCurrent(true));
+  first.toggleCurrentFavorite();
+  first.toggleAnswer('A', false);
+  first.submitQuestion();
+  first.nextQuestion();
+  first.setSequentialKey('GROUP:改名');
+  const restored = new PracticeSessionCore(h);
+  assert.ok(restored.restoreSnapshot(JSON.parse(JSON.stringify(first.snapshot()))));
+  assert.equal(restored.bankIdAt(1), 'b2');
+  assert.equal(restored.sessionScopeType, 'GROUP');
+  restored.toggleCurrentFavorite();
+  assert.deepEqual(h.favoritesArr.map(f => f.bankId).sort(), ['b1', 'b2']);
+  restored.toggleAnswer('B', false);
+  restored.submitQuestion();
+  assert.equal(h.wrongBookArr[0].bankId, 'b2');
+  restored.completeSession();
+  assert.equal(h.progressMap.get('GROUP:改名'), 2);
+  assert.equal(h.progressMap.size, 1);
+  assert.equal(h.records[0].source, '练习');
+  assert.equal(h.records[0].scopeName, '收藏夹');
+  assert.equal(h.records[0].bankId, null);
+  assert.deepEqual(h.records[0].questionResults.map(r => r.sourceBankId), ['b1', 'b2']);
+}
+
 // 顺序练习：3 题，从进度 0
 assert.ok(session.startSequential(pool, [], 3, SEQUENTIAL_START_LAST, 1, 'BANK:b1', 0, 'instant_feedback', 10, '自检题库'));
 assert.equal(session.questions.length, 3);
@@ -437,8 +471,38 @@ assert.equal(exam2.remainingSeconds, 0);
 assert.ok(exam2.finished);
 assert.ok(exam2.autoSubmitted, '到点自动交卷');
 
-// 执行页面的实际提交方法，用可控定时器验证查看解析与自动跳题的区别。
 const pageSource = readFileSync(new URL(`${base}/pages/PracticePage.ets`, import.meta.url), 'utf8');
+const { dragSheetWidth, settleSheetWidth, restoreSheetWidth, sheetColumnCount, sheetScrollOffset } =
+  await import(new URL(`${base}/pages/common/QuestionSplitLayout.ts`, import.meta.url));
+assert.equal(restoreSheetWidth(940, -1), 300);
+assert.equal(restoreSheetWidth(540, -1), 188);
+assert.equal(dragSheetWidth(940, -60), 0);
+assert.equal(dragSheetWidth(940, 800), 470);
+assert.equal(dragSheetWidth(940, 52), 52);
+assert.equal(settleSheetWidth(940, 79), 0);
+assert.equal(settleSheetWidth(940, 80), 160);
+assert.equal(restoreSheetWidth(940, 0), 0);
+assert.equal(restoreSheetWidth(540, 160 / 1500), 160);
+assert.equal(restoreSheetWidth(1200, 320 / 800), 480);
+assert.equal(restoreSheetWidth(940, Number.NaN), 300);
+assert.equal(sheetColumnCount(300), 6);
+assert.equal(sheetColumnCount(0), 3);
+assert.equal(sheetScrollOffset(0, 39, 6, 3), 0);
+assert.equal(sheetScrollOffset(39 + 5 * 48 + 7, 39, 6, 3), 39 + 10 * 48 + 7);
+assert.equal(sheetScrollOffset(39 + 10 * 48 + 7, 39, 3, 8), 39 + 3 * 48 + 7);
+for (let width = 160; width <= 600; width++) {
+  const count = sheetColumnCount(width);
+  assert.ok((width - 24 - 8 * (count - 1)) / count >= 39);
+}
+// 静态检查两页共用的分栏条件，窗口旋转效果在 WideFoldM4 上验证。
+const widgets = readFileSync(new URL(`${base}/pages/common/QuizWidgets.ets`, import.meta.url), 'utf8');
+const examSource = readFileSync(new URL(`${base}/pages/ExamPage.ets`, import.meta.url), 'utf8');
+assert.match(widgets, /QUESTION_TWO_PANE_QUERY = '\(min-width: 540vp\) and \(orientation: landscape\)'/);
+for (const source of [pageSource, examSource]) {
+  assert.match(source, /matchMediaSync\(QUESTION_TWO_PANE_QUERY\)/, '练习和考试仅在宽屏横向时显示双栏');
+}
+
+// 执行页面的实际提交方法，用可控定时器验证查看解析与自动跳题的区别。
 const submitMethod = pageSource.slice(pageSource.indexOf('  private submitCurrent('), pageSource.indexOf('  private onOptionTap('));
 const timers = new Map();
 let timerId = 0;
@@ -678,7 +742,8 @@ console.log('practice autosave + AI view regression: ALL PASS');
     save: (s, b, q, d, a, r, t) => cacheStore.save(s, b, q, d, a, r, t)
   };
   let resolveRequest, rejectRequest, emitReasoning;
-  const Client = { analyzeSingleQuestion: (_url, _key, _model, _question, _answer, onReasoning) => new Promise((resolve, reject) => {
+  const Client = { analyzeSingleQuestion: (_config, _question, _answer, onReasoning, _timeout, bankId, bankName) => new Promise((resolve, reject) => {
+    assert.deepEqual([bankId, bankName], ['b1', '原题库 A']);
     resolveRequest = resolve; rejectRequest = reject;
     emitReasoning = onReasoning;
   }) };
@@ -700,13 +765,14 @@ console.log('practice autosave + AI view regression: ALL PASS');
   let currentKey = 'b1#q1';
   let currentQ = q1;
   let submitted = true;
-  view.repo = { isAiConfigured: () => true, settings: { aiSingleQuestionAnalysisEnabled: true }, filesDir: () => '/cache' };
+  view.repo = { isAiConfigured: () => true, aiProfiles: { connection: { model: 'fixture' } }, settings: { aiSingleQuestionAnalysisEnabled: true }, filesDir: () => '/cache' };
   view.session = {
     index: 0,
     currentQuestion: () => currentQ,
     lastResult: null,
     selectedAnswer: ['A'],
-    bankIdAt: () => 'b1'
+    bankIdAt: () => 'b1',
+    currentSourceBank: () => ({ name: '原题库 A' })
   };
   view.currentDisplayOptions = () => [];
   view.sessionKey = () => currentKey;

@@ -38,7 +38,9 @@ export class FileStore {
       }
       const file = fileIo.openSync(tmpPath, fileIo.OpenMode.READ_WRITE | fileIo.OpenMode.CREATE | fileIo.OpenMode.TRUNC);
       try {
-        fileIo.writeSync(file.fd, text);
+        const bytes = new util.TextEncoder().encodeInto(text);
+        const buffer = bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength ? bytes.buffer : bytes.slice().buffer;
+        if (fileIo.writeSync(file.fd, buffer) !== bytes.byteLength) { return false; }
       } finally {
         fileIo.closeSync(file);
       }

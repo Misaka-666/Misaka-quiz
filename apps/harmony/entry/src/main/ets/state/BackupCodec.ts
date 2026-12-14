@@ -18,6 +18,7 @@ import {
   sanitizeQuestion as sanitizeMultiBlankQuestion, cloneQuestion, hasStructuredAnswers, expectedAnswerText
 } from '../importer/model/MultiBlankSupport';
 import { isWrongEntryMastered } from './WrongBookOps';
+import { PendingNoteEntry, parsePendingNote, readPendingNotes } from './PendingNotes';
 import { repairJudgeRecord, repairJudgeWrongEntry } from './JudgeResultRepair';
 
 export const BACKUP_KIND_FULL = 'misaka_quiz_full_backup';
@@ -141,7 +142,9 @@ export function buildBackupJson(
   includeFavorites: boolean,
   includeStudyRecords: boolean,
   registerAsset?: (image: QuestionImage) => string | null,
-  now: number = 0
+  now: number = 0,
+  progress: Record<string, number> = {},
+  pendingNotes: PendingNoteEntry[] = []
 ): Record<string, Object> {
   const root: Record<string, Object> = {};
   root['app'] = 'Misaka Quiz';
@@ -152,6 +155,10 @@ export function buildBackupJson(
   root['exportedBy'] = 'harmony';
   root['exportedAt'] = now;
   root['activeBankId'] = activeBankId;
+  if (kind === BACKUP_KIND_FULL && pendingNotes.length) { root['pendingNotes'] = pendingNotes; }
+  if (kind === BACKUP_KIND_FULL && Object.keys(progress).length > 0) {
+    root['practiceSequentialProgress'] = progress;
+  }
   const banksJson: Object[] = [];
   for (const bank of banks) {
     banksJson.push(bankToJson(bank, registerAsset));
@@ -915,8 +922,10 @@ export class BackupImportOutcome {
   idMap: Map<string, string> = new Map<string, string>();
   wrongBook: WrongQuestionEntry[] = [];
   favorites: FavoriteQuestionEntry[] = [];
+  pendingNotes: PendingNoteEntry[] = [];
   records: StudyRecord[] = [];
   activeBankId: string = '';
+  progress: Record<string, number> = {};
 }
 
 export function importBackupText(
@@ -1014,6 +1023,28 @@ export function importBackupText(
     addedBanks.push(added);
   }
 
+  // 合并导入时保留本机同名组的进度。单库进度必须跟随重新分配的题库 ID。
+  const progress = asRecord(root['practiceSequentialProgress']);
+  if (root['kind'] === BACKUP_KIND_FULL && progress !== null) {
+    const totals = new Map<string, number>();
+    for (const bank of addedBanks) {
+      totals.set(bank.groupName, (totals.get(bank.groupName) ?? 0) + bank.questions.length);
+    }
+    for (let i = 0; i < addedBanks.length; i++) {
+      const bank = addedBanks[i];
+      const value = progress['BANK:' + importedBanks[i].id];
+      if (typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 && value < bank.questions.length) {
+        outcome.progress['BANK:' + bank.id] = value;
+      }
+    }
+    for (const name of Array.from(totals.keys())) {
+      const value = progress['GROUP:' + name];
+      if (typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 && value < (totals.get(name) ?? 0) &&
+        !existingBanks.some((b: QuizBank): boolean => b.groupName === name)) {
+        outcome.progress['GROUP:' + name] = value;
+      }
+    }
+  }
   const importedActiveBankId = optStr(root, 'activeBankId');
   const mappedActiveBankId = idMap.get(importedActiveBankId);
   let finalActiveBankId = '';
@@ -1028,6 +1059,19 @@ export function importBackupText(
   const importedBankById = new Map<string, QuizBank>();
   for (const bank of addedBanks) {
     importedBankById.set(bank.id, bank);
+  }
+
+  if (root['kind'] === BACKUP_KIND_FULL) {
+    const notes: PendingNoteEntry[] = [];
+    for (const raw of optArray(root, 'pendingNotes') ?? []) {
+      const entry = parsePendingNote(raw);
+      if (!entry) { continue; }
+      const mapped = idMap.get(entry.bankId);
+      if (!mapped) { continue; }
+      const repaired = resolveRepairedQuestionByLegacyId(entry.questionId, repairByOriginalBankId.get(entry.bankId) ?? null);
+      notes.push(new PendingNoteEntry(mapped, repaired?.id ?? entry.questionId, entry.addedAt));
+    }
+    outcome.pendingNotes = readPendingNotes(notes, addedBanks);
   }
 
   // 旧 Web 备份（无 crossPlatform）：按旧对象结构映射状态
@@ -1366,8 +1410,8 @@ export function importBackupText(
   outcome.activeBankId = finalActiveBankId;
   outcome.ok = true;
   outcome.message = `已导入 ${addedBanks.length} 个题库` +
-    (outcome.wrongBook.length > 0 || outcome.favorites.length > 0 || outcome.records.length > 0
-      ? `，同时恢复 ${outcome.wrongBook.length} 条错题、${outcome.favorites.length} 条收藏、${outcome.records.length} 条记录。`
+    (outcome.wrongBook.length > 0 || outcome.favorites.length > 0 || outcome.pendingNotes.length > 0 || outcome.records.length > 0
+      ? `，同时恢复 ${outcome.wrongBook.length} 条错题、${outcome.favorites.length} 条收藏、${outcome.pendingNotes.length} 条待做笔记、${outcome.records.length} 条记录。`
       : '。');
   return outcome;
 }

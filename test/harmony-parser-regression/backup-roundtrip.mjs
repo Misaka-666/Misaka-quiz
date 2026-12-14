@@ -64,6 +64,36 @@ bank1.questions[0].options[0].analysis = '选项甲的解析';
 const bank2 = new QuizBank('b2', 'C2 题库', '分组X');
 bank2.questions = [q('q1', '同 ID 跨库题', ['B'])];
 
+{
+  const { noteRows, readPendingNotes, PendingNoteEntry } =
+    await import(new URL(`${base}/state/PendingNotes.ts`, import.meta.url));
+  const notes = [new PendingNoteEntry('b1','q1',20), new PendingNoteEntry('b2','q1',10),
+    new PendingNoteEntry('b1','q1',30), new PendingNoteEntry('b1','q3',40)];
+  const banks = [bank1,bank2];
+  const clean = readPendingNotes([null,{},...notes,{...notes[0],addedAt:-1}], banks);
+  assert.deepEqual(clean.map(n=>n.addedAt),[10,20,40]);
+  assert.deepEqual(readPendingNotes(clean,[bank1]).map(n=>n.addedAt),[20,40]);
+  const make = kind => buildBackupJson(kind,banks,'b1',[],[],[],true,true,true,()=>null,NOW,{},clean);
+  assert.equal(make(BACKUP_KIND_SELECTED).pendingNotes,undefined);
+  const restore = obj => importBackupText(JSON.stringify(obj),banks,emptyAssets,sinkNoop,randomId,NOW);
+  const restored = restore(make(BACKUP_KIND_FULL));
+  assert.ok(restored.ok);
+  assert.deepEqual(restored.pendingNotes.map(n=>n.addedAt),[10,20,40]);
+  assert.equal(restored.pendingNotes[0].bankId,restored.banks[1].id);
+  assert.notEqual(restored.pendingNotes[0].bankId,'b2');
+  restored.banks[1].name='改名';
+  restored.banks[1].questions[0].question='新题干';
+  const first=noteRows(restored.pendingNotes,restored.banks)[0];
+  assert.equal(first.bankName,'改名');
+  assert.equal(first.question.question,'新题干');
+  const legacy=make(BACKUP_KIND_FULL);delete legacy.pendingNotes;
+  assert.deepEqual(restore(legacy).pendingNotes,[]);
+  const duplicate=make(BACKUP_KIND_FULL);
+  duplicate.banks[0].questions[1].id='q1';
+  const repaired=restore(duplicate);
+  assert.equal(repaired.pendingNotes[1].questionId,repaired.banks[0].questions[0].id);
+}
+
 const wrong = new WrongQuestionEntry('b1', 'C1 题库', bank1.questions[0], ['B'], '练习', 1758800000000);
 wrong.wrongCount = 3;
 wrong.rightCount = 1;
@@ -82,7 +112,7 @@ rec.questionResults = [recResult];
 const assetBytes = new Map([['assets/img-1.png', new Uint8Array([1, 2, 3, 4])]]);
 const registerAsset = (image) => image.localPath === img1.localPath ? 'assets/img-1.png' : null;
 const exportRoot = buildBackupJson(BACKUP_KIND_FULL, [bank1, bank2], 'b1', [wrong], [fav], [rec],
-  true, true, true, registerAsset, NOW);
+  true, true, true, registerAsset, NOW, { 'BANK:b1': 2, 'GROUP:分组X': 0, 'GROUP:不存在': 1, 'BANK:b2': -1 });
 assert.equal(exportRoot['app'], 'Misaka Quiz');
 assert.equal(exportRoot['kind'], 'misaka_quiz_full_backup');
 assert.equal(exportRoot['version'], 3);
@@ -103,7 +133,8 @@ assert.equal(exportRoot['wrongBook'][0]['nextReviewAt'], NOW + 86400000);
 
 // 选择性导出：不含错题/收藏/记录
 const selectedRoot = buildBackupJson(BACKUP_KIND_SELECTED, [bank2], 'b2', [wrong], [fav], [rec],
-  false, false, false, registerAsset, NOW);
+  false, false, false, registerAsset, NOW, { 'BANK:b2': 1 });
+assert.equal('practiceSequentialProgress' in selectedRoot, false);
 assert.equal('wrongBook' in selectedRoot, false);
 assert.equal('favoriteQuestions' in selectedRoot, false);
 assert.equal('studyRecords' in selectedRoot, false);
@@ -119,6 +150,10 @@ assert.equal(outcome.records.length, 1);
 // id 重映射：bank id 变为 bank_<now>_<i>，错题/收藏/记录引用跟随
 const nb1 = outcome.banks[0];
 const nb2 = outcome.banks[1];
+assert.equal(nb2.groupName, '分组X');
+assert.deepEqual(outcome.progress, { ['BANK:' + nb1.id]: 2, 'GROUP:分组X': 0 });
+const sameGroup = importBackupText(JSON.stringify(exportRoot), [bank2], assetBytes, sinkNoop, randomId, NOW + 2000);
+assert.equal(sameGroup.progress['GROUP:分组X'], undefined);
 assert.match(nb1.id, /^bank_\d+_0$/);
 assert.match(nb2.id, /^bank_\d+_1$/);
 assert.equal(outcome.wrongBook[0].bankId, nb1.id);

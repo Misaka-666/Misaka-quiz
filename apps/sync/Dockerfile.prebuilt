@@ -1,0 +1,5 @@
+FROM scratch
+COPY --chown=65532:65532 --chmod=0555 sync-linux-amd64 /sync
+USER 65532:65532
+ENV SYNC_LISTEN=:8787 SYNC_DATA=/data
+ENTRYPOINT ["/sync"]

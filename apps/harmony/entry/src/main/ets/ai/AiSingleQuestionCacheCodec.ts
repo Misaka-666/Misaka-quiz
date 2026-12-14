@@ -50,7 +50,7 @@ export function cloneSingleQuestionAnalysis(analysis: AiSingleQuestionAnalysis):
       options.push(new AiOptionAnalysis(entry.key, entry.analysis));
     }
   }
-  return new AiSingleQuestionAnalysis(
+  const copy = new AiSingleQuestionAnalysis(
     analysis.questionId,
     analysis.suggestedAnswer,
     analysis.matchesLocalAnswer,
@@ -60,6 +60,8 @@ export function cloneSingleQuestionAnalysis(analysis: AiSingleQuestionAnalysis):
     analysis.warning,
     options
   );
+  copy.sourceModel = analysis.sourceModel;
+  return copy;
 }
 
 export function normalizeUserAnswerForAiCache(
@@ -153,6 +155,7 @@ export function serializeSingleQuestionAnalysis(analysis: AiSingleQuestionAnalys
   }
   const out: Record<string, Object> = {};
   out['questionId'] = analysis.questionId;
+  if (analysis.sourceModel) { out['sourceModel'] = analysis.sourceModel; }
   out['suggestedAnswer'] = analysis.suggestedAnswer;
   if (analysis.matchesLocalAnswer !== null) {
     out['matchesLocalAnswer'] = analysis.matchesLocalAnswer;
@@ -202,6 +205,7 @@ export function parseCachedSingleQuestionAnalysis(raw: Object | undefined): AiSi
     warning,
     optionAnalyses
   );
+  if (typeof record['sourceModel'] === 'string') { parsed.sourceModel = record['sourceModel'] as string; }
   return isCompleteSingleQuestionAnalysis(parsed) ? parsed : null;
 }
 
@@ -234,7 +238,9 @@ export class AiQuestionTurn {
   id: string;
   prompt: string;
   reply: string;
-  constructor(id: string, prompt: string, reply: string = '') {
+  sourceModel: string;
+  constructor(id: string, prompt: string, reply: string = '', sourceModel: string = '') {
+    this.sourceModel = sourceModel;
     this.id = id;
     this.prompt = prompt;
     this.reply = reply;
@@ -275,7 +281,8 @@ export class SingleQuestionAiCacheStore {
           const item = asJsonRecord(raw);
           if (item !== null && typeof item['id'] === 'string' && typeof item['prompt'] === 'string' &&
             typeof item['reply'] === 'string') {
-            turns.push(new AiQuestionTurn(item['id'] as string, item['prompt'] as string, item['reply'] as string));
+            turns.push(new AiQuestionTurn(item['id'] as string, item['prompt'] as string, item['reply'] as string,
+              typeof item['sourceModel'] === 'string' ? item['sourceModel'] as string : ''));
           }
         }
         this.conversations.set(key, turns);

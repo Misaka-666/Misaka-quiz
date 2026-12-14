@@ -5,7 +5,9 @@
  * Node 可直接注入切块边界做回归。
  * 对齐 Android 语义：onContent 收到的是累计全文；解析失败的单行静默跳过。
  */
+import { geminiOutput } from './Gemini';
 import { AiStreamCallback } from './AiTypes';
+import { parseUsage, UsageTokens } from './AiUsage';
 
 /** 保留最新的非空行。末尾换行单独保留，等下一段文字到达时再替换当前行。 */
 export function appendAiReasoningPreview(previous: string, chunk: string): string {
@@ -22,12 +24,18 @@ export function appendAiReasoningPreview(previous: string, chunk: string): strin
 }
 
 export class AiSseAccumulator {
+  usage: UsageTokens | null = null;
+  generated: boolean = false;
   private buffer: string = '';
   private content: string = '';
   private sawDoneMarker: boolean = false;
   private cb: AiStreamCallback;
 
-  constructor(cb: AiStreamCallback) {
+  private gemini: boolean;
+  private stopped: boolean = false;
+
+  constructor(cb: AiStreamCallback, gemini: boolean = false) {
+    this.gemini = gemini;
     this.cb = cb;
   }
 
@@ -51,6 +59,7 @@ export class AiSseAccumulator {
       this.buffer = '';
       this.handleLine(rest);
     }
+    if (this.gemini && !this.stopped) { throw new Error('Gemini 回复中断，请重试。'); }
     return this.content.trim();
   }
 
@@ -69,6 +78,18 @@ export class AiSseAccumulator {
       this.sawDoneMarker = true;
       return;
     }
+    if (this.gemini) {
+      const output = geminiOutput(data, true, (raw: Object): void => {
+        this.usage = parseUsage(raw, true) ?? this.usage;
+      });
+      if (output.summary) { this.cb.onReasoning(output.summary); }
+      if (output.text) {
+        this.content += output.text;
+        this.cb.onContent(this.content);
+      }
+      if (output.stopped) { this.stopped = true; }
+      return;
+    }
     let parsed: Record<string, Object> | null = null;
     try {
       const value: object = JSON.parse(data);
@@ -81,6 +102,8 @@ export class AiSseAccumulator {
     if (parsed === null) {
       return;
     }
+    // OpenAI 的最后一帧可能只有 usage 和空 choices。每帧是累计值。
+    this.usage = parseUsage(parsed['usage'], false) ?? this.usage;
     const choices = optArray(parsed, 'choices');
     if (choices === null || choices.length === 0) {
       return;
@@ -95,6 +118,7 @@ export class AiSseAccumulator {
     }
     const reasoning = optStr(delta, 'reasoning_content');
     const contentChunk = optStr(delta, 'content');
+    if (reasoning || contentChunk) { this.generated = true; }
     if (reasoning.length > 0) {
       this.cb.onReasoning(reasoning);
     }

@@ -10,8 +10,11 @@ import {
 import { promptAction } from '@kit.ArkUI';
 import { common } from '@kit.AbilityKit';
 import { util } from '@kit.ArkTS';
+import { AiUsageStore } from '../ai/AiUsageStore';
 import { fileIo } from '@kit.CoreFileKit';
 import { FileStore } from './FileStore';
+import { PendingNoteEntry, readPendingNotes } from './PendingNotes';
+import { CloudSync } from './CloudSync';
 import { AppSettings } from './AppSettings';
 import {
   QuizBank, Question, QuestionType, Option, WrongQuestionEntry, SlashedQuestionEntry,
@@ -28,17 +31,18 @@ import {
   PracticeSessionCore, PracticeHost, PracticeQuestionSource, bankPoolSources,
   PRACTICE_MODE_INSTANT, ALL_QUESTION_TYPES
 } from './PracticeSessionCore';
+import { bankGroups, groupNameError, movedBanks, updatedGroupProgress } from './BankGroups';
 import { ExamSessionCore } from './ExamSessionCore';
 import { repairJudgeRecord, repairJudgeSnapshot, repairJudgeWrongEntry } from './JudgeResultRepair';
 import {
   questionKeyOf, filterWrongEntriesByScope, wrongBookScopeLabel, isWrongEntryDueForSmartReview,
-  sortTodaySmartReviewEntries, applyManualMastered, WRONG_BOOK_SCOPE_CURRENT_BANK,
+  sortTodaySmartReviewEntries, applyManualMastered, WRONG_BOOK_SCOPE_ALL_BANKS,
   WRONG_BOOK_SCOPE_BANK, WRONG_BOOK_SCOPE_GROUP
 } from './WrongBookOps';
+import { createProfileBook, loadProfileBook } from '../ai/AiProfileStore';
 import {
   KEY_WRONG_BOOK_SMART_REVIEW_ENABLED, KEY_WRONG_BOOK_SCOPE_MODE,
   KEY_WRONG_BOOK_SCOPE_GROUP_NAME, KEY_WRONG_BOOK_SCOPE_BANK_ID,
-  KEY_AI_THINKING_LEVEL, KEY_AI_PROVIDER, KEY_AI_API_BASE_URL, KEY_AI_API_KEY, KEY_AI_MODEL_NAME,
   KEY_AI_REFACTOR_ENABLED, KEY_AI_REVIEW_ENABLED, KEY_AI_ANALYSIS_ENABLED,
   KEY_AI_SINGLE_QUESTION_ANALYSIS_ENABLED, KEY_AI_ONLY_ANOMALY, KEY_AI_REQUIRE_CONFIRM,
   KEY_AI_MAX_QUESTIONS, KEY_AI_TIMEOUT_SECONDS, KEY_AI_REFACTOR_MAX_CHARS
@@ -95,6 +99,7 @@ function writeBytesToFile(path: string, data: Uint8Array): void {
  * 状态整体存 filesDir/misaka/state.json（字段结构与 Android 各 key 的 JSON 完全一致）。
  */
 export class QuizRepository {
+  cloud: CloudSync = new CloudSync();
   private static instance: QuizRepository | null = null;
 
   private context: common.UIAbilityContext | null = null;
@@ -103,9 +108,15 @@ export class QuizRepository {
   private persistenceRevision: number = 0;
   banks: QuizBank[] = [];
   activeBankId: string = '';
+  // 空值表示跟随当前题库。练习页也可以单独选库，不改变考试或错题本的当前库。
+  practiceScopeType: string = 'BANK';
+  practiceScopeValue: string = '';
+  openPracticeTab: boolean = false;
   wrongBook: WrongQuestionEntry[] = [];
   slashedQuestions: SlashedQuestionEntry[] = [];
   favoriteQuestions: FavoriteQuestionEntry[] = [];
+  pendingNotes: PendingNoteEntry[] = [];
+  onNotesReloaded: () => void = (): void => {};
   studyRecords: StudyRecord[] = [];
   private handbookImportedKeys: Record<string, string[]> = {};
   practiceSequentialProgress: Record<string, number> = {};
@@ -113,6 +124,7 @@ export class QuizRepository {
   completedPracticeIds: string[] = [];
   beforeContinuation: () => void = (): void => {};
   continuationBusy: boolean = false;
+  aiProfiles = createProfileBook('');
   settings: AppSettings = new AppSettings();
   practice: PracticeSessionCore = new PracticeSessionCore(new PracticeHost());
   exam: ExamSessionCore = new ExamSessionCore(new PracticeHost());
@@ -130,6 +142,7 @@ export class QuizRepository {
 
   init(context: common.UIAbilityContext): void {
     this.context = context;
+    AiUsageStore.init(context.filesDir);
     const state = FileStore.readJson(context.filesDir, STATE_FILE);
     let repaired = false;
     if (state !== null) {
@@ -165,12 +178,53 @@ export class QuizRepository {
     }
     this.exam = new ExamSessionCore(host);
     this.exam.examOptionShufflePrefEnabled = this.settings.examOptionShuffleEnabled;
+    this.cloud.saveLocal = (): boolean => this.persist();
+    this.cloud.saveState = (data: Record<string, Object>, apply: boolean): boolean => {
+      if (apply) { this.validateCloud(data); }
+      if (!FileStore.writeTextAtomic(context.filesDir, STATE_FILE, JSON.stringify(data))) { return false; }
+      if (apply) {
+        this.persistenceRevision++;
+        this.loadFromState(data);
+        this.onNotesReloaded();
+        this.savedPractices = data['savedPractices'] as Record<string, Object>[];
+        this.completedPracticeIds = data['completedPracticeIds'] as string[];
+        const current = jsonRecord(data['practiceSession']);
+        if (this.practice.questions.length && current['sessionId']) {
+          this.practice.sessionId = current['sessionId'] as string;
+        } else if (this.practice.questions.length) {
+          this.practice.resetState();
+        }
+      }
+      return true;
+    };
+    this.cloud.init(context.filesDir, state);
     if (repaired) { this.persist(); }
+  }
+
+  private validateCloud(state: Record<string, Object>): void {
+    const banks = jsonArray(state['banks']).map((row: Object): QuizBank => parseBank(row));
+    if (banks.some((bank: QuizBank): boolean => !bank.id || !bank.name || bank.questions.some((q: Question): boolean => !q.id))) {
+      throw new Error('云端题库格式错误');
+    }
+    const host = new PracticeHost();
+    host.banks = (): QuizBank[] => banks;
+    const active = jsonRecord(state['practiceSession']);
+    const snapshots = jsonArray(state['savedPractices']).slice();
+    if (active['sessionId']) { snapshots.push(active); }
+    for (const raw of snapshots) {
+      if (!new PracticeSessionCore(host).restoreSnapshot(jsonRecord(raw))) { throw new Error('练习缺少题库或作答'); }
+    }
+    if (jsonArray(state['wrongBook']).some((v: Object): boolean => parseWrongEntry(v) === null) ||
+      jsonArray(state['favoriteQuestions']).some((v: Object): boolean => parseFavoriteEntry(v) === null) ||
+      jsonArray(state['studyRecords']).some((v: Object): boolean => parseStudyRecord(v) === null)) {
+      throw new Error('学习记录不完整');
+    }
   }
 
   /** preferences 就绪后重读设置（EntryAbility 回调） */
   loadSettings(): void {
     this.settings = AppSettings.load();
+    this.aiProfiles = loadProfileBook(this.filesDir(), this.settings);
     this.exam.examOptionShufflePrefEnabled = this.settings.examOptionShuffleEnabled;
   }
 
@@ -197,7 +251,14 @@ export class QuizRepository {
       repo.practiceSequentialProgress[key] = value;
     };
     host.now = (): number => Date.now();
-    host.checkpoint = (): void => repo.schedulePracticeSave();
+    host.checkpoint = (draft: boolean = false): void => {
+      if (repo.cloud.enabled() && draft) { repo.cloud.checkpoint(true); }
+      else { repo.schedulePracticeSave(); }
+    };
+    host.moved = (): void => {
+      if (repo.cloud.enabled()) { repo.cloud.checkpoint(false); }
+      else { repo.schedulePracticeSave(); }
+    };
     host.persist = (): void => {
       repo.persist();
     };
@@ -222,28 +283,60 @@ export class QuizRepository {
     return false;
   }
 
-  /** 当前练习池（活动题库，过滤斩题）；等价 Android 单库作用域 activePracticePoolSources */
-  poolSources(): PracticeQuestionSource[] {
-    const bank = this.activeBank();
-    return bank !== null
-      ? bankPoolSources(bank, (bankId: string, question: Question): boolean => this.isQuestionSlashed(bankId, question))
-      : [];
+  practiceBanks(): QuizBank[] {
+    if (this.practiceScopeType === 'GROUP') {
+      return this.banks.filter((bank: QuizBank): boolean => bank.groupName === this.practiceScopeValue);
+    }
+    const bank = this.banks.find((item: QuizBank): boolean => item.id === this.practiceScopeValue) ?? this.activeBank();
+    return bank === null ? [] : [bank];
   }
 
-  poolTypeCounts(): Map<string, number> {
-    const counts = new Map<string, number>();
-    for (const type of ALL_QUESTION_TYPES) {
-      counts.set(type, 0);
+  practiceLabel(): string {
+    return this.practiceScopeType === 'GROUP' ? this.practiceScopeValue : (this.practiceBanks()[0]?.name ?? '无题库');
+  }
+
+  setPracticeScope(kind: string, nameOrId: string): boolean {
+    if (!this.banks.some((b: QuizBank): boolean => kind === 'GROUP' ? b.groupName === nameOrId : b.id === nameOrId)) {
+      return false;
     }
-    for (const source of this.poolSources()) {
-      counts.set(source.question.type, (counts.get(source.question.type) as number) + 1);
+    const oldKind = this.practiceScopeType;
+    const oldValue = this.practiceScopeValue;
+    this.practiceScopeType = kind;
+    this.practiceScopeValue = nameOrId;
+    if (this.persist()) { return true; }
+    this.practiceScopeType = oldKind;
+    this.practiceScopeValue = oldValue;
+    return false;
+  }
+
+  private followActiveBank(): void {
+    this.practiceScopeType = 'BANK';
+    this.practiceScopeValue = '';
+  }
+
+  private validatePracticeScope(): void {
+    if (!this.banks.some((b: QuizBank): boolean => this.practiceScopeType === 'GROUP'
+      ? b.groupName === this.practiceScopeValue : b.id === this.practiceScopeValue)) {
+      this.followActiveBank();
     }
-    return counts;
+  }
+
+  poolSources(): PracticeQuestionSource[] {
+    const pool: PracticeQuestionSource[] = [];
+    const excluded = new Set<string>();
+    for (const entry of this.slashedQuestions) { excluded.add(entry.bankId + '#' + entry.questionKey); }
+    for (const bank of this.practiceBanks()) {
+      for (const item of bankPoolSources(bank, (id: string, q: Question): boolean =>
+        excluded.size > 0 && excluded.has(id + '#' + questionKeyOf(q)))) {
+        pool.push(item);
+      }
+    }
+    return pool;
   }
 
   sequentialProgressKey(): string {
-    const bank = this.activeBank();
-    return `BANK:${bank !== null ? bank.id : ''}`;
+    return this.practiceScopeType === 'GROUP' ? 'GROUP:' + this.practiceScopeValue :
+      'BANK:' + (this.practiceBanks()[0]?.id ?? '');
   }
 
   sequentialProgressValue(): number {
@@ -291,22 +384,8 @@ export class QuizRepository {
   // ---------- AI 设置（M8，对齐 Android setAi*/clearAiConfig/isAiConfigured） ----------
 
   isAiConfigured(): boolean {
-    return this.settings.aiApiBaseUrl.trim().length > 0 && this.settings.aiApiKey.trim().length > 0 &&
-      this.settings.aiModelName.trim().length > 0;
-  }
-
-  setAiInterfaceConfig(provider: string, apiBaseUrl: string, apiKey: string, modelName: string, thinkingLevel: string = 'default'): void {
-    const s = this.settings;
-    s.aiProvider = provider.trim().length > 0 ? provider : 'DeepSeek';
-    s.aiApiBaseUrl = apiBaseUrl.trim();
-    s.aiApiKey = apiKey.trim();
-    s.aiModelName = modelName.trim();
-    s.aiThinkingLevel = thinkingLevel;
-    s.putString(KEY_AI_THINKING_LEVEL, thinkingLevel);
-    s.putString(KEY_AI_PROVIDER, s.aiProvider);
-    s.putString(KEY_AI_API_BASE_URL, s.aiApiBaseUrl);
-    s.putString(KEY_AI_API_KEY, s.aiApiKey);
-    s.putString(KEY_AI_MODEL_NAME, s.aiModelName);
+    const c = this.aiProfiles.connection;
+    return c.baseUrl.length > 0 && c.key.length > 0 && c.model.length > 0;
   }
 
   setAiFeatureEnabled(feature: 'refactor' | 'review' | 'analysis' | 'single' | 'onlyAnomaly' | 'requireConfirm',
@@ -343,20 +422,14 @@ export class QuizRepository {
     s.putNumber(KEY_AI_REFACTOR_MAX_CHARS, s.aiRefactorMaxChars);
   }
 
-  clearAiConfig(): void {
+  removeAiProfile(id: string, all: boolean): void {
+    this.aiProfiles.remove(id, all);
+    if (this.aiProfiles.data.profiles.length > 0) { return; }
     const s = this.settings;
-    s.aiApiBaseUrl = '';
-    s.aiApiKey = '';
-    s.aiModelName = '';
-    s.aiThinkingLevel = 'default';
-    s.putString(KEY_AI_THINKING_LEVEL, 'default');
     s.aiRefactorEnabled = false;
     s.aiReviewEnabled = false;
     s.aiAnalysisEnabled = false;
     s.aiSingleQuestionAnalysisEnabled = false;
-    s.putString(KEY_AI_API_BASE_URL, '');
-    s.putString(KEY_AI_API_KEY, '');
-    s.putString(KEY_AI_MODEL_NAME, '');
     s.putBool(KEY_AI_REFACTOR_ENABLED, false);
     s.putBool(KEY_AI_REVIEW_ENABLED, false);
     s.putBool(KEY_AI_ANALYSIS_ENABLED, false);
@@ -411,29 +484,10 @@ export class QuizRepository {
   }
 
   clearWrongBookForScope(): void {
-    const mode = this.settings.wrongBookScopeMode;
-    if (mode === WRONG_BOOK_SCOPE_CURRENT_BANK) {
-      const active = this.activeBank();
-      if (active !== null) {
-        this.wrongBook = this.wrongBook.filter((entry): boolean => entry.bankId !== active.id);
-      }
-    } else if (mode === WRONG_BOOK_SCOPE_GROUP) {
-      const group = this.settings.wrongBookScopeGroupName.trim().length > 0
-        ? this.settings.wrongBookScopeGroupName.trim() : DEFAULT_BANK_GROUP_NAME;
-      if (group === DEFAULT_BANK_GROUP_NAME) {
-        this.wrongBook = [];
-      } else {
-        const ids = new Set<string>(this.banks.filter((bank): boolean => bank.groupName === group)
-          .map((bank): string => bank.id));
-        this.wrongBook = this.wrongBook.filter((entry): boolean => !ids.has(entry.bankId));
-      }
-    } else if (mode === WRONG_BOOK_SCOPE_BANK) {
-      const bankId = this.settings.wrongBookScopeBankId;
-      this.wrongBook = this.wrongBook.filter((entry): boolean => entry.bankId !== bankId);
-    } else {
-      this.wrongBook = [];
-    }
-    this.persist();
+    const selected = new Set<WrongQuestionEntry>(this.wrongBookEntriesForScope());
+    if (selected.size === 0) { return; }
+    const remaining = this.wrongBook.filter((entry: WrongQuestionEntry): boolean => !selected.has(entry));
+    if (this.persist(remaining)) { this.wrongBook = remaining; }
   }
 
   wrongBookPracticeEntries(entries: WrongQuestionEntry[], includeMastered: boolean): WrongQuestionEntry[] {
@@ -545,6 +599,29 @@ export class QuizRepository {
     }
   }
 
+  hasPendingNote(bankId: string, questionId: string): boolean {
+    return this.pendingNotes.some((n: PendingNoteEntry): boolean => n.bankId === bankId && n.questionId === questionId);
+  }
+
+  setPendingNote(bankId: string, questionId: string, add: boolean): boolean {
+    if (this.hasPendingNote(bankId, questionId) === add) { return true; }
+    const previous = this.pendingNotes;
+    if (add) {
+      const bank = this.banks.find((b: QuizBank): boolean => b.id === bankId);
+      if (!bank?.questions.some((q: Question): boolean => q.id === questionId)) {
+        promptAction.showToast({ message: '找不到原题，无法加入笔记本' });
+        return false;
+      }
+      const last = previous.length ? previous[previous.length - 1].addedAt : 0;
+      this.pendingNotes = previous.concat([new PendingNoteEntry(bankId, questionId, Math.max(Date.now(), last + 1))]);
+    } else {
+      this.pendingNotes = previous.filter((n: PendingNoteEntry): boolean => n.bankId !== bankId || n.questionId !== questionId);
+    }
+    if (this.persist()) { return true; }
+    this.pendingNotes = previous;
+    return false;
+  }
+
   private loadFromState(state: Record<string, Object>): void {
     // init 可能在 ability 重建（进程未死、单例仍在）时二次触发，先复位再装载，避免往已有数组 push 导致数据翻倍
     this.banks = [];
@@ -562,7 +639,11 @@ export class QuizRepository {
         this.banks.push(parseBank(raw));
       }
     }
+    this.pendingNotes = readPendingNotes(toJsonArray(state['pendingNotes']), this.banks);
     this.activeBankId = typeof state['activeBankId'] === 'string' ? state['activeBankId'] as string : '';
+    this.practiceScopeType = state['practiceScopeType'] === 'GROUP' ? 'GROUP' : 'BANK';
+    this.practiceScopeValue = typeof state['practiceScopeValue'] === 'string' ? state['practiceScopeValue'] as string : '';
+    this.validatePracticeScope();
     for (const raw of toJsonArray(state['wrongBook'])) {
       if (isJsonObject(raw)) {
         const entry = parseWrongEntry(raw);
@@ -664,16 +745,19 @@ export class QuizRepository {
     const state: Record<string, Object> = {
       'banks': banks,
       'activeBankId': this.activeBankId,
+      'practiceScopeType': this.practiceScopeType,
+      'practiceScopeValue': this.practiceScopeValue,
       'wrongBook': wrongBook,
       'slashedQuestions': slashed,
       'favoriteQuestions': favorites,
+      'pendingNotes': this.pendingNotes,
       'studyRecords': records,
       'handbookImportedKeys': nextHandbookKeys,
       'practiceSequentialProgress': progress,
       'practiceSession': this.practice.snapshot(),
       'savedPractices': this.savedPractices, 'completedPracticeIds': this.completedPracticeIds
     };
-    const saved = FileStore.writeTextAtomic(context.filesDir, STATE_FILE, JSON.stringify(state));
+    const saved = this.cloud.capture(state);
     if (!saved && !this.saveFailed) {
       promptAction.showToast({ message: '保存失败，请检查存储空间，暂时不要关闭应用。' });
     }
@@ -859,6 +943,10 @@ export class QuizRepository {
     req.banks = bankIds === null ? this.banks
       : this.banks.filter((bank: QuizBank): boolean => bankIds.has(bank.id));
     req.activeBankId = this.activeBankId;
+    if (bankIds === null) {
+      req.progress = this.practiceSequentialProgress;
+      req.pendingNotes = this.pendingNotes;
+    }
     req.wrongBook = this.wrongBook;
     req.favorites = this.favoriteQuestions;
     req.records = this.studyRecords;
@@ -917,14 +1005,19 @@ export class QuizRepository {
       return outcome.message;
     }
     this.banks = this.banks.concat(outcome.banks);
+    for (const key of Object.keys(outcome.progress)) {
+      this.practiceSequentialProgress[key] = outcome.progress[key];
+    }
     this.wrongBook = outcome.wrongBook.concat(this.wrongBook);
     this.favoriteQuestions = outcome.favorites.concat(this.favoriteQuestions);
+    this.pendingNotes = readPendingNotes(this.pendingNotes.concat(outcome.pendingNotes), this.banks);
     this.studyRecords = outcome.records.concat(this.studyRecords);
     if (outcome.activeBankId.length > 0) {
       this.activeBankId = outcome.activeBankId;
     } else if (this.activeBankId.length === 0 && outcome.banks.length > 0) {
       this.activeBankId = outcome.banks[0].id;
     }
+    this.followActiveBank();
     this.practice.resetState();
     this.exam.reset();
     this.persist();
@@ -933,6 +1026,8 @@ export class QuizRepository {
 
   /** 清除本地全部数据（设置项保留，对齐 Android clearAllLocalData） */
   clearAllLocalData(): void {
+    this.cloud.clearLocal();
+    this.pendingNotes = [];
     this.banks = [];
     this.wrongBook = [];
     this.slashedQuestions = [];
@@ -943,9 +1038,10 @@ export class QuizRepository {
     this.savedPractices = [];
     this.completedPracticeIds = [];
     this.activeBankId = '';
+    this.followActiveBank();
     this.practice.resetState();
     this.exam.reset();
-    this.persist();
+    if (!this.persist()) { throw new Error('本机清除失败，请重试'); }
   }
 
   // ---------- 题库 CRUD ----------
@@ -956,6 +1052,7 @@ export class QuizRepository {
     bank.questions = questions;
     this.banks.push(bank);
     this.activeBankId = bank.id;
+    this.followActiveBank();
     this.persist();
     return bank;
   }
@@ -967,6 +1064,7 @@ export class QuizRepository {
       return;
     }
     this.banks.splice(index, 1);
+    this.pendingNotes = this.pendingNotes.filter((n: PendingNoteEntry): boolean => n.bankId !== bankId);
     this.wrongBook = this.wrongBook.filter((entry: WrongQuestionEntry): boolean => entry.bankId !== bankId);
     this.slashedQuestions = this.slashedQuestions.filter((entry: SlashedQuestionEntry): boolean => entry.bankId !== bankId);
     this.favoriteQuestions = this.favoriteQuestions.filter((entry: FavoriteQuestionEntry): boolean => entry.bankId !== bankId);
@@ -983,7 +1081,9 @@ export class QuizRepository {
         progress[key] = this.practiceSequentialProgress[key];
       }
     }
-    this.practiceSequentialProgress = progress;
+    this.practiceSequentialProgress = updatedGroupProgress(progress, bankGroups(this.banks), '', '');
+    this.validatePracticeScope();
+    this.validateWrongScope('', '');
     if (this.activeBankId === bankId) {
       this.activeBankId = this.banks.length > 0 ? this.banks[0].id : '';
     }
@@ -996,13 +1096,85 @@ export class QuizRepository {
     this.persist();
   }
 
+  private validateWrongScope(renamed: string, target: string): void {
+    const s = this.settings;
+    if (s.wrongBookScopeMode === WRONG_BOOK_SCOPE_GROUP) {
+      if (renamed.length > 0 && s.wrongBookScopeGroupName === renamed) {
+        this.setWrongBookScopeMode(WRONG_BOOK_SCOPE_GROUP, target);
+      } else if (!this.banks.some((b: QuizBank): boolean => b.groupName === s.wrongBookScopeGroupName)) {
+        this.setWrongBookScopeMode(WRONG_BOOK_SCOPE_ALL_BANKS, '');
+      }
+    } else if (s.wrongBookScopeMode === WRONG_BOOK_SCOPE_BANK &&
+      !this.banks.some((b: QuizBank): boolean => b.id === s.wrongBookScopeBankId)) {
+      this.setWrongBookScopeMode(WRONG_BOOK_SCOPE_ALL_BANKS, '');
+    }
+  }
+
+  moveBanks(ids: string[], raw: string, renamed: string = ''): boolean {
+    const target = raw.trim();
+    if (target.length === 0 || ids.length === 0) { return false; }
+    if (renamed.length > 0 && (renamed === DEFAULT_BANK_GROUP_NAME || groupNameError(this.banks, target) !== '' ||
+      this.banks.some((b: QuizBank): boolean => (b.groupName === renamed) !== ids.includes(b.id)))) { return false; }
+    const previous = this.banks;
+    const previousKind = this.practiceScopeType;
+    const previousValue = this.practiceScopeValue;
+    const previousProgress = this.practiceSequentialProgress;
+    const oldKey = this.practice.sequentialKey();
+    const savedKeys = this.savedPractices.map((saved: Record<string, Object>): string =>
+      typeof saved['sequentialBankId'] === 'string' ? saved['sequentialBankId'] as string : '');
+    this.banks = movedBanks(previous, ids, target);
+    const groups = bankGroups(this.banks);
+    const remap = (key: string): string => {
+      if (!key.startsWith('GROUP:')) { return key; }
+      if (renamed.length > 0 && key === 'GROUP:' + renamed) { return 'GROUP:' + target; }
+      return groups.some((group): boolean => key === 'GROUP:' + group.name) ? key : '';
+    };
+    if (oldKey !== null) { this.practice.setSequentialKey(remap(oldKey) || null); }
+    for (let i = 0; i < savedKeys.length; i++) {
+      if (savedKeys[i].length > 0) { this.savedPractices[i]['sequentialBankId'] = remap(savedKeys[i]); }
+    }
+    this.practiceSequentialProgress = updatedGroupProgress(previousProgress, groups, renamed, target);
+    if (previousKind === 'GROUP' && renamed.length > 0 && previousValue === renamed) {
+      this.practiceScopeValue = target;
+    }
+    this.validatePracticeScope();
+    for (let i = 0; i < previous.length; i++) {
+      if (this.banks[i].name !== previous[i].name) { this.syncBankName(previous[i].id, this.banks[i].name); }
+    }
+    if (this.persist()) {
+      this.validateWrongScope(renamed, target);
+      return true;
+    }
+    for (let i = 0; i < previous.length; i++) {
+      if (this.banks[i].name !== previous[i].name) { this.syncBankName(previous[i].id, previous[i].name); }
+    }
+    this.banks = previous;
+    this.practiceScopeType = previousKind;
+    this.practiceScopeValue = previousValue;
+    this.practiceSequentialProgress = previousProgress;
+    this.practice.setSequentialKey(oldKey);
+    for (let i = 0; i < savedKeys.length; i++) {
+      if (savedKeys[i].length > 0) { this.savedPractices[i]['sequentialBankId'] = savedKeys[i]; }
+    }
+    return false;
+  }
+
   renameBank(bankId: string, newName: string): boolean {
     const bank = this.banks.find((b: QuizBank): boolean => b.id === bankId);
     if (bank === undefined) {
       return false;
     }
     const cleanName = uniqueBankNameAmong(this.banks, newName, bank.groupName, bankId, '未命名题库');
+    const oldName = bank.name;
     bank.name = cleanName;
+    this.syncBankName(bankId, cleanName);
+    if (this.persist()) { return true; }
+    bank.name = oldName;
+    this.syncBankName(bankId, oldName);
+    return false;
+  }
+
+  private syncBankName(bankId: string, cleanName: string): void {
     // 错题/收藏/记录内嵌的库名快照同步（对齐 Android updateBankInfo）
     for (const entry of this.wrongBook) {
       if (entry.bankId === bankId) {
@@ -1024,12 +1196,11 @@ export class QuizRepository {
         }
       }
     }
-    this.persist();
-    return true;
   }
 
   setActiveBank(bankId: string): void {
     this.activeBankId = bankId;
+    this.followActiveBank();
     this.persist();
   }
 

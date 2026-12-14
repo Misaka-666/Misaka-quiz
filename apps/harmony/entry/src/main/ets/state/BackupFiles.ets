@@ -8,6 +8,7 @@ import { fileIo } from '@kit.CoreFileKit';
 import { util } from '@kit.ArkTS';
 import { common } from '@kit.AbilityKit';
 import { QuestionImage, QuizBank, WrongQuestionEntry, FavoriteQuestionEntry, StudyRecord } from '../domain/Models';
+import { PendingNoteEntry } from './PendingNotes';
 import { buildBackupJson, BACKUP_KIND_FULL } from './BackupCodec';
 
 const MAX_BACKUP_ENTRIES = 1000;
@@ -18,6 +19,8 @@ export class BackupBuildRequest {
   kind: string = BACKUP_KIND_FULL;
   banks: QuizBank[] = [];
   activeBankId: string = '';
+  progress: Record<string, number> = {};
+  pendingNotes: PendingNoteEntry[] = [];
   wrongBook: WrongQuestionEntry[] = [];
   favorites: FavoriteQuestionEntry[] = [];
   records: StudyRecord[] = [];
@@ -122,7 +125,7 @@ export async function buildBackupZipBytes(context: common.UIAbilityContext, req:
       return backupPath;
     };
     const root = buildBackupJson(req.kind, req.banks, req.activeBankId, req.wrongBook, req.favorites,
-      req.records, req.includeWrongBook, req.includeFavorites, req.includeStudyRecords, registerAsset, stamp);
+      req.records, req.includeWrongBook, req.includeFavorites, req.includeStudyRecords, registerAsset, stamp, req.progress, req.pendingNotes);
     writeText(`${tmpRoot}/backup.json`, JSON.stringify(root, null, 2));
     const assetNames = Array.from(assetSources.keys());
     for (const backupPath of assetNames) {

@@ -8,7 +8,7 @@ import {
   MAX_CONTINUATION_BYTES, MAX_MANIFEST_BYTES, MAX_ASSET_BYTES
 } from './ContinuationCodec';
 
-async function readBytes(path: string, limit: number): Promise<Uint8Array> {
+export async function readBytes(path: string, limit: number): Promise<Uint8Array> {
   const stat = await fileIo.stat(path);
   if (!stat.isFile() || stat.size <= 0 || stat.size > limit) { throw new Error('接续文件不存在或过大'); }
   const file = await fileIo.open(path, fileIo.OpenMode.READ_ONLY);
@@ -19,14 +19,14 @@ async function readBytes(path: string, limit: number): Promise<Uint8Array> {
   } finally { await fileIo.close(file); }
 }
 
-async function digest(bytes: Uint8Array): Promise<string> {
+export async function digest(bytes: Uint8Array): Promise<string> {
   const md = cryptoFramework.createMd('SHA256');
   await md.update({ data: bytes });
   const result = await md.digest();
   return Array.from(result.data).map((b: number): string => b.toString(16).padStart(2, '0')).join('');
 }
 
-async function writeBytes(fd: number, bytes: Uint8Array): Promise<void> {
+export async function writeBytes(fd: number, bytes: Uint8Array): Promise<void> {
   const buffer = bytes.slice().buffer as ArrayBuffer;
   if (await fileIo.write(fd, buffer) !== bytes.byteLength) { throw new Error('存储空间不足，接续文件未写完整'); }
 }

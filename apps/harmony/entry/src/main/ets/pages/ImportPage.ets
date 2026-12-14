@@ -24,6 +24,7 @@ import {
   mergeAiReviewSuggestions, shouldApplyAiAnalysis, applyAiAnalysisSuggestion, applyAiReviewSuggestion,
   aiSuggestionApplySummary, suggestedTypeLabel
 } from '../ai/AiSuggestions';
+import { BankGroupPicker } from './common/BankGroupPicker';
 import { MisakaColors, PillButton, InfoNotice } from './common/QuizWidgets';
 
 const TYPE_LABELS: Record<string, string> = {
@@ -48,6 +49,8 @@ export struct ImportPage {
     return MisakaColors.forMode(this.themeMode);
   }
   sharedMode: boolean = false;
+  @State selectedGroup: string = DEFAULT_BANK_GROUP_NAME;
+  @State showGroupPicker: boolean = false;
   @State bankName: string = '';
   @State sharedFileName: string = '';
   @State statusText: string = '选择 docx / xlsx / txt 文件，或粘贴题目文本';
@@ -256,8 +259,7 @@ export struct ImportPage {
     }
     this.aiBusy = true;
     this.statusText = `AI 核对中：本次处理 ${limited.length} 题（累计 ${this.aiReviewedIds.length + limited.length}/${base.length}）。`;
-    MisakaAiClient.reviewQuestions(repo.settings.aiApiBaseUrl, repo.settings.aiApiKey,
-      repo.settings.aiModelName, limited, repo.settings.aiTimeoutSeconds)
+    MisakaAiClient.reviewQuestions(repo.aiProfiles.connection, limited, repo.settings.aiTimeoutSeconds)
       .then((suggestions: AiReviewSuggestion[]): void => {
         this.aiSuggestions = mergeAiReviewSuggestions(this.aiSuggestions, suggestions,
           limited.map((q: Question): string => q.id));
@@ -307,8 +309,7 @@ export struct ImportPage {
     const sourceResult = this.result;
     this.aiBusy = true;
     this.statusText = `AI 解析中：本次处理 ${targets.length} 道缺解析题（累计 ${this.aiAnalyzedIds.length + targets.length}/${pool.length}）。`;
-    MisakaAiClient.generateAnalysis(repo.settings.aiApiBaseUrl, repo.settings.aiApiKey,
-      repo.settings.aiModelName, targets, repo.settings.aiTimeoutSeconds)
+    MisakaAiClient.generateAnalysis(repo.aiProfiles.connection, targets, repo.settings.aiTimeoutSeconds)
       .then((suggestions): void => {
         if (this.result !== sourceResult) {
           this.statusText = '预览内容已更新，请重新生成 AI 解析。';
@@ -369,8 +370,7 @@ export struct ImportPage {
     }
     this.aiBusy = true;
     const beforeCount = this.result !== null ? this.result.questions.length : 0;
-    MisakaAiClient.refactorQuestions(repo.settings.aiApiBaseUrl, repo.settings.aiApiKey,
-      repo.settings.aiModelName, this.sourceText, this.answerText,
+    MisakaAiClient.refactorQuestions(repo.aiProfiles.connection, this.sourceText, this.answerText,
       this.result !== null ? this.result.questions : [], this.result !== null ? this.result.warnings.map((w: ImportWarning): string => w.message) : [],
       repo.settings.aiTimeoutSeconds)
       .then((refactor): void => {
@@ -489,8 +489,7 @@ export struct ImportPage {
     this.resetEditorAi();
     const generation = this.editAiGeneration;
     this.editAiBusy = true;
-    MisakaAiClient.generateAnalysisStreaming(repo.settings.aiApiBaseUrl, repo.settings.aiApiKey,
-      repo.settings.aiModelName, [draft],
+    MisakaAiClient.generateAnalysisStreaming(repo.aiProfiles.connection, [draft],
       new AiStreamCallback((): void => {}, (cumulative: string): void => {
         if (this.isCurrentEditorAi(generation)) this.editAiStream = cumulative;
       }, (_full: string): void => {}),
@@ -622,6 +621,14 @@ export struct ImportPage {
       position === index ? q : original));
   }
 
+  @Builder
+  groupPicker() {
+    BankGroupPicker({ initialGroup: this.selectedGroup, onDone: (name: string): void => {
+      this.selectedGroup = name;
+      this.showGroupPicker = false;
+    } })
+  }
+
   private confirmImport(): void {
     if (this.result === null || this.result.questions.length === 0) {
       this.statusText = '没有可导入的题目';
@@ -629,7 +636,7 @@ export struct ImportPage {
     }
     const repo = QuizRepository.getInstance();
     const name = this.bankName.trim().length > 0 ? this.bankName.trim() : '导入题库';
-    const bank = repo.importBank(name, DEFAULT_BANK_GROUP_NAME, this.result.questions);
+    const bank = repo.importBank(name, this.selectedGroup, this.result.questions);
     this.statusText = `已导入「${bank.name}」（${bank.questions.length} 题）`;
     if (this.sharedMode) {
       this.sharedImageDir = '';
@@ -1114,6 +1121,16 @@ export struct ImportPage {
             .onChange((value: string) => {
               this.bankName = value;
             })
+          Row({ space: 12 }) {
+            Text('分组').fontSize(15).fontColor(this.themeColors().TEXT)
+            Text(this.selectedGroup).fontSize(15).fontColor(this.themeColors().PRIMARY)
+              .layoutWeight(1).textAlign(TextAlign.End).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+            Text('›').fontSize(16).fontColor(this.themeColors().TEXT_SUB)
+          }.width('100%').padding(12)
+          .onClick((): void => { this.showGroupPicker = true; })
+          .bindSheet($$this.showGroupPicker, this.groupPicker(), {
+            height: SheetSize.FIT_CONTENT, dragBar: true, backgroundColor: this.themeColors().PAPER_SURFACE
+          })
         }
         if (!this.sharedMode) {
           this.importSourceControls()

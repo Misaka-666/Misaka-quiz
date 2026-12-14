@@ -1,0 +1,27 @@
+services:
+  sync:
+    build: .
+    environment:
+      SYNC_PROXY_IP: ${SYNC_PROXY_IP:-}
+    restart: unless-stopped
+    volumes:
+      - quiz:/data
+    read_only: true
+    tmpfs:
+      - /tmp
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    environment:
+      QUIZ_DOMAIN: ${QUIZ_DOMAIN:?Set QUIZ_DOMAIN}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - certs:/data
+      - config:/config
+volumes:
+  quiz:
+  certs:
+  config:

@@ -139,7 +139,7 @@ export function normalizeThinkingLevel(value: string): string {
 }
 
 export function buildChatRequestBody(modelName: string, systemPrompt: string, userPayload: string,
-  maxTokens: number | null, stream: boolean, thinkingLevel: string = 'default'): string {
+  maxTokens: number | null, stream: boolean, thinkingLevel: string = 'default', includeUsage: boolean = false): string {
   const messages: Object[] = [];
   const systemMsg: Record<string, Object> = {};
   systemMsg['role'] = 'system';
@@ -161,6 +161,10 @@ export function buildChatRequestBody(modelName: string, systemPrompt: string, us
   }
   if (stream) {
     body['stream'] = true;
+    if (includeUsage) {
+      const options: Record<string, boolean> = { 'include_usage': true };
+      body['stream_options'] = options;
+    }
   }
   if (maxTokens !== null) {
     body['max_tokens'] = maxTokens;
@@ -170,7 +174,7 @@ export function buildChatRequestBody(modelName: string, systemPrompt: string, us
 }
 
 /** 非流式响应 → choices[0].message.content（空内容/结构异常抛用户可读错误，对齐 Android） */
-export function contentFromChatResponse(responseText: string): string {
+export function contentFromChatResponse(responseText: string, onUsage?: (raw: Object) => void): string {
   let parsed: Record<string, Object> | null = null;
   try {
     parsed = asRecord(JSON.parse(responseText) as Object);
@@ -180,6 +184,7 @@ export function contentFromChatResponse(responseText: string): string {
   if (parsed === null) {
     throw new Error('AI 接口返回格式无法解析，请确认接口是否兼容 OpenAI chat/completions。');
   }
+  if (parsed['usage'] && onUsage) { onUsage(parsed['usage']); }
   const choices = optArray(parsed, 'choices');
   if (choices === null || choices.length === 0) {
     throw new Error('AI 接口没有返回 choices，请检查模型名称或接口兼容性。');

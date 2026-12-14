@@ -8,6 +8,7 @@ import { fileIo } from '@kit.CoreFileKit';
 import { common } from '@kit.AbilityKit';
 import { QuizRepository } from '../state/QuizRepository';
 import { AiSingleQuestionCache } from '../ai/AiSingleQuestionCache';
+import { AiUsageStore } from '../ai/AiUsageStore';
 import { QuizBank } from '../domain/Models';
 import { readUriBytes, baseNameOf } from '../importer/ImportDecoder';
 import { MisakaColors, PillButton, InfoNotice } from './common/QuizWidgets';
@@ -166,14 +167,28 @@ struct DataManagerPage {
 
   private confirmClear(): void {
     this.getUIContext().showAlertDialog({
-      message: '确认清除本地全部数据？这会删除本地题库、错题本、学习记录和当前状态。操作不可撤销，建议先导出全部数据。',
+      message: '确认清除本地全部数据？题库、错题本、笔记本、学习记录、当前状态和 Token 用量都会删除。Token 用量不包含在备份中。' +
+        (this.repo.cloud.enabled() ? '请先导出备份。本机将退出登录，未上传的更改会丢失。服务器上的数据保留。' : '') + '操作不可撤销。',
       primaryButton: {
         value: '确认清除',
         action: (): void => {
-          this.repo.clearAllLocalData();
+          try {
+            this.repo.clearAllLocalData();
+          } catch (err) {
+            this.report((err as Error).message, true);
+            return;
+          }
           AiSingleQuestionCache.clearAll(this.context().filesDir);
           this.selectedBanks = {};
-          this.report('已清除本地全部数据。', true);
+          const cleared = AiUsageStore.clear();
+          try {
+            const images = this.context().filesDir + '/question_assets';
+            if (fileIo.accessSync(images)) { fileIo.rmdirSync(images); }
+          } catch (_) {
+            this.report('本机图片清理失败，请重试。', true);
+            return;
+          }
+          this.report(cleared ? '已清除本地全部数据。' : '其他数据已清除，Token 用量未能完全清除。', cleared);
         }
       },
       secondaryButton: { value: '取消', action: (): void => {} }
@@ -267,7 +282,7 @@ struct DataManagerPage {
       .width('100%')
 
       InfoNotice({
-        text: '完整备份包含题库、错题本、收藏夹和学习记录（含图片）；练习与外观等偏好设置不包含在备份内。导出的 ZIP 可在 Web、Android 与鸿蒙端互相导入。',
+        text: '完整备份含题库、错题本、收藏夹、待做笔记和学习记录（含图片），不含偏好设置。待做笔记仅在新版鸿蒙端恢复。',
         warning: false
       })
 

@@ -81,6 +81,7 @@ export class AiAnalysisSuggestion {
 }
 
 export class AiSingleQuestionAnalysis {
+  sourceModel: string = '';
   questionId: string;
   suggestedAnswer: string;
   matchesLocalAnswer: boolean | null;

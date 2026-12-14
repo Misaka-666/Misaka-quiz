@@ -1,47 +1,18 @@
-/**
- * M8 AI 设置页 — 对齐 Android AiSettingsScreen/AiSettingsPanel。
- * 接口配置（服务商预设 DeepSeek/OpenAI 兼容/自定义 + 地址/Key/模型 + 保存/测试连接/清除）、
- * AI 辅助策略开关 ×6、成本与安全（单次题数/超时/重构原文上限）。
- * 连通测试走 MisakaAiClient.testConnection（真实 https POST）。
- */
+// 编辑草稿和已启用配置分开。测试连接、获取模型均使用草稿。
 import { router } from '@kit.ArkUI';
 import { QuizRepository } from '../state/QuizRepository';
 import { MisakaAiClient } from '../ai/MisakaAiClient';
 import { MisakaColors, PillButton, SmallChip, SettingToggleRow, InfoNotice } from './common/QuizWidgets';
 
-class AiProviderPreset {
-  apiBaseUrl: string;
-  modelName: string;
-  hint: string;
-  constructor(apiBaseUrl: string, modelName: string, hint: string) {
-    this.apiBaseUrl = apiBaseUrl;
-    this.modelName = modelName;
-    this.hint = hint;
-  }
-}
+import { AiProfile, AiConnection, aiOrigin } from '../ai/AiProfiles';
+import { validateAiConfig } from '../ai/AiCodec';
+import { aiThinkingOptions, GEMINI_BASE, geminiEndpoint, geminiModel } from '../ai/Gemini';
+import { AiProfileList } from './common/AiProfileList';
 
-function aiProviderPreset(provider: string): AiProviderPreset | null {
-  if (provider === 'DeepSeek') {
-    return new AiProviderPreset('https://api.deepseek.com', 'deepseek-chat',
-      'DeepSeek 推荐地址：https://api.deepseek.com；默认模型：deepseek-chat。');
-  }
-  if (provider === 'OpenAI 兼容') {
-    return new AiProviderPreset('https://api.openai.com/v1', 'gpt-4o-mini',
-      'OpenAI 兼容接口通常填写到 /v1，程序会自动拼接 /chat/completions。');
-  }
-  return null;
-}
-
-function shouldReplaceAiEndpoint(value: string): boolean {
-  const trimmed = value.trim().replace(/\/+$/, '');
-  return trimmed.length === 0 || ['https://api.example.com/v1', 'https://api.deepseek.com',
-    'https://api.deepseek.com/v1', 'https://api.openai.com/v1'].includes(trimmed);
-}
-
-function shouldReplaceAiModel(value: string): boolean {
-  const clean = value.trim();
-  return clean.length === 0 || ['deepseek-chat', 'gpt-4o-mini'].includes(clean);
-}
+const THINKING_LABELS: Record<string, string> = {
+  'default': '默认', 'none': '关闭', 'minimal': '最低', 'low': '低', 'medium': '中', 'high': '高',
+  'max': '最高', 'xhigh': '最高'
+};
 
 function digitsOnly(value: string, maxLen: number): string {
   let out = '';
@@ -77,96 +48,166 @@ struct AiSettingsPage {
   @State limitStatusText: string = '';
   @State testing: boolean = false;
 
+  @State profileName: string = '';
+  @State editingId: string = '';
+  @State reuseKey: boolean = false;
+  @State models: string[] = [];
+  @State showModels: boolean = false;
+  @State fetching: boolean = false;
+  private revision: number = 0;
+
   private bump(): void {
     this.tick += 1;
   }
 
+  private invalidate(): void {
+    this.revision += 1;
+    this.fetching = false;
+    this.testing = false;
+    this.statusText = '';
+    this.statusWarn = false;
+  }
+
+  private applyDraft(p: AiProfile): void {
+    this.invalidate();
+    this.editingId = p.id;
+    this.profileName = p.name;
+    this.provider = p.provider || 'DeepSeek';
+    this.apiBaseUrl = p.baseUrl || this.officialUrl();
+    this.modelName = p.id ? p.model : 'deepseek-chat';
+    this.thinkingLevel = aiThinkingOptions(this.provider, this.modelName).includes(p.thinking) ? p.thinking : 'default';
+    this.apiKey = '';
+    this.reuseKey = !!p.id && !!this.repo.aiProfiles.connection.key;
+    this.models = [];
+    this.bump();
+  }
+
   aboutToAppear(): void {
     const s = this.repo.settings;
-    this.provider = s.aiProvider;
-    this.thinkingLevel = s.aiThinkingLevel;
-    const preset = aiProviderPreset(s.aiProvider);
-    this.apiBaseUrl = s.aiApiBaseUrl.length > 0 ? s.aiApiBaseUrl : (preset !== null ? preset.apiBaseUrl : '');
-    this.apiKey = s.aiApiKey;
-    this.modelName = s.aiModelName.length > 0 ? s.aiModelName : (preset !== null ? preset.modelName : '');
+    this.applyDraft(this.repo.aiProfiles.current());
     this.maxQuestionsText = String(s.aiMaxQuestions);
     this.timeoutText = String(s.aiTimeoutSeconds);
     this.refactorMaxCharsText = String(s.aiRefactorMaxChars);
   }
 
-  onPageShow(): void {
-    this.bump();
+  private officialUrl(): string {
+    return this.provider === 'Gemini' ? GEMINI_BASE : this.provider === 'DeepSeek' ? 'https://api.deepseek.com' :
+      this.provider === 'OpenAI 兼容' ? 'https://api.openai.com/v1' : '';
+  }
+
+  private changeAddress(v: string): void {
+    this.invalidate();
+    if (!aiOrigin(v) || aiOrigin(this.apiBaseUrl) !== aiOrigin(v)) {
+      this.apiKey = '';
+      this.reuseKey = false;
+    }
+    this.apiBaseUrl = v;
   }
 
   private chooseProvider(next: string): void {
+    if (next === this.provider) { return; }
+    this.invalidate();
     this.provider = next;
-    const preset = aiProviderPreset(next);
-    if (preset !== null) {
-      if (shouldReplaceAiEndpoint(this.apiBaseUrl)) {
-        this.apiBaseUrl = preset.apiBaseUrl;
+    this.apiKey = '';
+    this.reuseKey = false;
+    this.models = [];
+    this.apiBaseUrl = this.officialUrl();
+    this.modelName = next === 'DeepSeek' ? 'deepseek-chat' : next === 'OpenAI 兼容' ? 'gpt-4o-mini' : '';
+    this.thinkingLevel = 'default';
+  }
+
+  private changeModel(name: string): void {
+    this.invalidate();
+    this.modelName = name;
+    if (!aiThinkingOptions(this.provider, name).includes(this.thinkingLevel)) { this.thinkingLevel = 'default'; }
+  }
+
+  private draft(): AiProfile {
+    const p = new AiProfile();
+    p.id = this.editingId;
+    p.name = this.profileName.trim();
+    p.provider = this.provider;
+    p.model = p.provider === 'Gemini' ? geminiModel(this.modelName) : this.modelName.trim();
+    p.baseUrl = this.apiBaseUrl.trim();
+    p.thinking = this.thinkingLevel;
+    return p;
+  }
+
+  private connection(list: boolean = false): AiConnection {
+    const p = this.draft();
+    const active = this.repo.aiProfiles.connection;
+    const origin = aiOrigin(p.baseUrl);
+    if (!origin) { throw new Error('请填写有效的 HTTPS 接口地址。'); }
+    const reuse = this.reuseKey && active.provider === p.provider && origin === aiOrigin(active.baseUrl);
+    const c = new AiConnection(p, reuse ? active.key : this.apiKey);
+    validateAiConfig(c.baseUrl, c.key, list ? 'list' : c.model);
+    if (!list && c.provider === 'Gemini') { geminiEndpoint(c, false); }
+    return c;
+  }
+
+  private reportError(err: Error): void {
+    this.statusWarn = true;
+    this.statusText = err.message || '操作失败，请重试。';
+  }
+
+  private switchTo(id: string): void {
+    try {
+      if (id) { this.repo.aiProfiles.select(id); }
+      this.applyDraft(id ? this.repo.aiProfiles.current() : new AiProfile());
+    } catch (err) { this.reportError(err as Error); }
+  }
+
+  private saveConfig(copy: boolean): void {
+    try {
+      const c = this.connection();
+      const p = this.draft();
+      if (copy) {
+        p.id = '';
+        if (p.name === this.repo.aiProfiles.current().name) { p.name = p.name + ' 副本'; }
       }
-      if (shouldReplaceAiModel(this.modelName)) {
-        this.modelName = preset.modelName;
+      this.repo.aiProfiles.save(p, c.key);
+      this.applyDraft(this.repo.aiProfiles.current());
+      this.statusText = '已保存并切换到当前配置。';
+    } catch (err) { this.reportError(err as Error); }
+  }
+
+  private async checkDraft(list: boolean): Promise<void> {
+    this.invalidate();
+    const revision = this.revision;
+    const seconds = parseInt(this.timeoutText, 10);
+    const timeout = Number.isNaN(seconds) ? this.repo.settings.aiTimeoutSeconds : seconds;
+    try {
+      const config = this.connection(list);
+      if (list) {
+        this.fetching = true;
+        const models = await MisakaAiClient.listGeminiModels(config, timeout);
+        if (revision !== this.revision) { return; }
+        this.models = models;
+        this.showModels = true;
+      } else {
+        this.testing = true;
+        await MisakaAiClient.testConnection(config, timeout);
+        if (revision === this.revision) { this.statusText = '连接成功。'; }
       }
-      this.statusText = `已切换到 ${next}，并填入推荐地址和模型；如使用代理或兼容服务，可继续手动修改。`;
-      this.statusWarn = false;
-    } else {
-      this.statusText = '已切换到自定义接口，请按服务商要求填写 API 地址和模型名称。';
-      this.statusWarn = false;
+    } catch (err) {
+      if (revision === this.revision) { this.reportError(err as Error); }
+    } finally {
+      if (revision === this.revision) { this.testing = false; this.fetching = false; }
     }
-    this.bump();
   }
 
-  private saveConfig(): void {
-    this.repo.setAiInterfaceConfig(this.provider, this.apiBaseUrl, this.apiKey, this.modelName, this.thinkingLevel);
-    this.statusText = 'AI 接口配置已保存。';
-    this.statusWarn = false;
-    this.bump();
-  }
-
-  private testConnection(): void {
-    if (this.apiBaseUrl.trim().length === 0 || this.apiKey.trim().length === 0 || this.modelName.trim().length === 0) {
-      this.statusText = '请先填写 API 地址、API Key 和模型名称。';
-      this.statusWarn = true;
-      this.bump();
-      return;
-    }
-    this.testing = true;
-    this.statusText = '正在测试 AI 接口连接……';
-    this.statusWarn = false;
-    this.bump();
-    const timeout = parseInt(this.timeoutText, 10);
-    MisakaAiClient.testConnection(this.apiBaseUrl, this.apiKey, this.modelName,
-      Number.isNaN(timeout) ? this.repo.settings.aiTimeoutSeconds : timeout, this.thinkingLevel)
-      .then((message: string): void => {
-        this.statusText = message.length > 0 ? message : 'AI 接口连接成功。';
-        this.statusWarn = false;
-        this.testing = false;
-        this.bump();
-      })
-      .catch((err: Error): void => {
-        this.statusText = `AI 接口连接失败：${err.message.length > 0 ? err.message : '请检查配置'}`;
-        this.statusWarn = true;
-        this.testing = false;
-        this.bump();
-      });
-  }
-
-  private confirmClearConfig(): void {
+  private confirmRemove(all: boolean): void {
     this.getUIContext().showAlertDialog({
-      message: '确认清除 AI 配置？这会清除当前保存的 API 地址、API Key 和模型名称，并关闭所有 AI 功能开关。清除后需要重新填写才能继续使用 AI。',
+      message: all ? '清除全部 AI 配置和密钥，并关闭 AI 功能？' :
+        '删除「' + this.repo.aiProfiles.current().name + '」及其密钥？' +
+        (this.repo.aiProfiles.data.profiles.length === 1 ? '删除后将关闭 AI 功能。' : '删除后将使用列表中的第一套配置。'),
       primaryButton: {
-        value: '确认清除',
-        fontColor: this.themeColors().RED,
+        value: all ? '全部清除' : '删除', fontColor: this.themeColors().RED,
         action: (): void => {
-          this.repo.clearAiConfig();
-          this.apiBaseUrl = '';
-          this.apiKey = '';
-          this.modelName = '';
-          this.thinkingLevel = 'default';
-          this.statusText = 'AI 配置已清除。';
-          this.statusWarn = true;
-          this.bump();
+          try {
+            this.repo.removeAiProfile(this.editingId, all);
+            this.applyDraft(this.repo.aiProfiles.current());
+          } catch (err) { this.reportError(err as Error); }
         }
       },
       secondaryButton: { value: '取消', action: (): void => {} }
@@ -190,88 +231,97 @@ struct AiSettingsPage {
   }
 
   @Builder
-  providerRow() {
-    Column({ space: 8 }) {
-      Row({ space: 10 }) {
-        SmallChip({ label: 'DeepSeek', active: this.provider === 'DeepSeek', onTap: (): void => {
-          this.chooseProvider('DeepSeek');
-        } })
-        SmallChip({ label: 'OpenAI 兼容', active: this.provider === 'OpenAI 兼容', onTap: (): void => {
-          this.chooseProvider('OpenAI 兼容');
-        } })
-      }
-      .width('100%')
-      SmallChip({ label: '自定义接口', active: this.provider === '自定义接口', onTap: (): void => {
-        this.chooseProvider('自定义接口');
-      } })
-      .alignSelf(ItemAlign.Start)
-    }
-    .width('100%')
+  modelList() {
+    Column({ space: 6 }) {
+      ForEach(this.models, (name: string) => {
+        Text(name).fontSize(15).fontColor(name === this.modelName ? this.themeColors().PRIMARY : this.themeColors().TEXT)
+          .width('100%').padding(14).borderRadius(10).backgroundColor(this.themeColors().CARD)
+          .onClick((): void => { this.changeModel(name); this.showModels = false; })
+      }, (name: string): string => name)
+    }.width('100%').padding(16)
   }
 
   @Builder
   pageBody() {
     Column({ space: 14 }) {
       Column({ space: 12 }) {
-        Text('接口配置')
-          .fontSize(16)
-          .fontWeight(FontWeight.Medium)
-          .width('100%')
-        this.providerRow()
-        if (aiProviderPreset(this.provider) !== null) {
-          Text(aiProviderPreset(this.provider)?.hint ?? '')
-            .fontSize(12)
-            .fontColor(this.themeColors().TEXT_SUB)
-            .width('100%')
+        Row() {
+          Text('我的配置').fontSize(16).fontWeight(FontWeight.Medium)
+          Blank()
+          if (this.repo.aiProfiles.data.profiles.length > 0) {
+            SmallChip({ label: '新增', active: !this.editingId, onTap: (): void => { this.switchTo(''); } })
+          }
+        }.width('100%')
+        if (this.repo.aiProfiles.warning) {
+          InfoNotice({ text: this.repo.aiProfiles.warning, warning: true })
         }
-        TextInput({ text: this.apiBaseUrl, placeholder: 'API 地址（https://api.example.com/v1）' })
-          .fontSize(14)
-          .width('100%')
-          .onChange((value: string): void => {
-            this.apiBaseUrl = value;
-          })
-        TextInput({ text: this.apiKey, placeholder: 'API Key（sk-...）' })
-          .fontSize(14)
-          .width('100%')
-          .type(InputType.Password)
-          .onChange((value: string): void => {
-            this.apiKey = value;
-          })
-        TextInput({ text: this.modelName, placeholder: '模型名称（deepseek-chat / gpt-4o-mini）' })
-          .fontSize(14)
-          .width('100%')
-          .onChange((value: string): void => {
-            this.modelName = value;
-          })
-        Text('思考等级')
-          .fontSize(14)
-          .width('100%')
+        if (this.repo.aiProfiles.data.profiles.length > 0) {
+          AiProfileList({ profiles: this.repo.aiProfiles.data.profiles, activeId: this.repo.aiProfiles.data.activeId,
+            onSelect: (id: string): void => { this.switchTo(id); } })
+        }
+        TextInput({ text: this.profileName, placeholder: '配置名称（默认使用模型名）' })
+          .fontSize(14).onChange((v: string): void => { this.profileName = v; })
+        Flex({ wrap: FlexWrap.Wrap }) {
+          ForEach(['DeepSeek', 'Gemini', 'OpenAI 兼容', '自定义接口'], (provider: string) => {
+            SmallChip({ label: provider, active: this.provider === provider,
+              onTap: (): void => { this.chooseProvider(provider); } })
+          }, (provider: string): string => provider)
+        }.width('100%')
+        Row() {
+          Text('API 地址').fontSize(14)
+          Blank()
+          if (this.officialUrl() && this.apiBaseUrl !== this.officialUrl()) {
+            Text('恢复官方地址').fontSize(14).fontColor(this.themeColors().PRIMARY)
+              .onClick((): void => { this.changeAddress(this.officialUrl()); })
+          }
+        }.width('100%')
+        TextInput({ text: this.apiBaseUrl, placeholder: 'HTTPS 接口地址' }).fontSize(14)
+          .onChange((v: string): void => { this.changeAddress(v); })
+        TextInput({ text: this.apiKey, placeholder: this.reuseKey ? '已保存密钥，输入新密钥可替换' : 'API Key' })
+          .fontSize(14).type(InputType.Password)
+          .onChange((v: string): void => { this.invalidate(); this.reuseKey = false; this.apiKey = v; })
         Row({ space: 8 }) {
-          ForEach(['default', 'none', 'low', 'high', 'max'], (level: string, index: number) => {
-            SmallChip({ label: ['默认', '关闭', '低', '高', '最高'][index],
-              active: this.thinkingLevel === level,
-              onTap: (): void => { this.thinkingLevel = level; } })
-          })
+          TextInput({ text: this.modelName, placeholder: '模型名称' }).fontSize(14).layoutWeight(1)
+            .onChange((v: string): void => { this.changeModel(v); })
+          if (this.provider === 'Gemini') {
+            PillButton({ label: this.fetching ? '获取中…' : '获取模型', primary: false, isEnabled: !this.fetching,
+              onTap: (): void => { this.checkDraft(true); } })
+          }
+        }.width('100%')
+        .bindSheet($$this.showModels, this.modelList, { height: SheetSize.MEDIUM, title: { title: '选择模型' },
+          backgroundColor: this.themeColors().BG })
+        Text('思考强度').fontSize(14)
+        if (aiThinkingOptions(this.provider, this.modelName).length > 1) {
+          Flex({ wrap: FlexWrap.Wrap }) {
+            ForEach(aiThinkingOptions(this.provider, this.modelName), (level: string) => {
+              SmallChip({ label: THINKING_LABELS[level], active: this.thinkingLevel === level,
+                onTap: (): void => { this.invalidate(); this.thinkingLevel = level; } })
+            }, (level: string): string => level)
+          }.width('100%')
+        } else {
+          Text(this.modelName.trim() ? '模型默认' : '请先选择或填写模型').fontSize(14).fontColor(this.themeColors().TEXT_SUB)
         }
-        .width('100%')
         Row({ space: 10 }) {
-          PillButton({ label: '保存配置', primary: true, grow: true, onTap: (): void => {
-            this.saveConfig();
-          } })
+          PillButton({ label: '保存配置', primary: true, grow: true, onTap: (): void => { this.saveConfig(false); } })
           PillButton({ label: this.testing ? '测试中…' : '测试连接', primary: false, grow: true,
-            isEnabled: !this.testing, onTap: (): void => {
-              this.testConnection();
-            } })
-          PillButton({ label: '清除配置', primary: false, grow: true, onTap: (): void => {
-            this.confirmClearConfig();
-          } })
-        }
-        .width('100%')
+            isEnabled: !this.testing, onTap: (): void => { this.checkDraft(false); } })
+        }.width('100%')
         if (this.statusText.length > 0) {
-          Text(this.statusText)
-            .fontSize(12)
-            .fontColor(this.statusWarn ? this.themeColors().RED : this.themeColors().PRIMARY)
+          Text(this.statusText).fontSize(12).fontColor(this.statusWarn ? this.themeColors().RED : this.themeColors().PRIMARY)
             .width('100%')
+        }
+        if (this.editingId) {
+          Row({ space: 18 }) {
+            Text('另存为').fontSize(14).fontColor(this.themeColors().PRIMARY)
+              .onClick((): void => { this.saveConfig(true); })
+            Blank()
+            Text('删除当前').fontSize(14).fontColor(this.themeColors().RED)
+              .onClick((): void => { this.confirmRemove(false); })
+            if (this.repo.aiProfiles.data.profiles.length > 1) {
+              Text('清除全部').fontSize(14).fontColor(this.themeColors().RED)
+                .onClick((): void => { this.confirmRemove(true); })
+            }
+          }.width('100%').height(40)
         }
       }
       .padding(16)
@@ -410,10 +460,6 @@ struct AiSettingsPage {
         Text('AI 设置')
           .fontSize(20)
           .fontWeight(FontWeight.Bold)
-        Blank()
-        Text('导入核对 / 题目分析 / 接口配置')
-          .fontSize(12)
-          .fontColor(this.themeColors().TEXT_SUB)
       }
       .width('100%')
       .padding(16)

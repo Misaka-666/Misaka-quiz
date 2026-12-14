@@ -504,6 +504,7 @@ console.log('AI thinking levels: ALL PASS');
     warning: '注意审题'
   }), 'q1', ['A', 'B', 'C', 'D']);
 
+  fixedA.sourceModel = 'gemini-test';
   assert.equal(isCompleteSingleQuestionAnalysis(fixedA), true);
   assert.equal(store.save(scope, 'bank-1', q, unshuffled, ['A'], fixedA), true);
   assert.equal(store.load(scope, 'bank-1', q, unshuffled, ['B']), null, '选 B 时不显示 A 的错因');
@@ -517,6 +518,8 @@ console.log('AI thinking levels: ALL PASS');
   const reloadedB = store.load(scope, 'bank-1', q, unshuffled, ['B']);
   assert.ok(reloadedA instanceof AiSingleQuestionAnalysis, '恢复完整类实例');
   assert.equal(reloadedA.suggestedAnswer, 'A');
+  assert.equal(reloadedA.sourceModel, 'gemini-test');
+  assert.equal(reloadedB.sourceModel, '');
   assert.equal(reloadedA.matchesLocalAnswer, true);
   assert.equal(reloadedA.warning, '核对提示 A');
   assert.equal(reloadedA.optionAnalysisForKey('A'), '选 A 正确理由');
@@ -578,8 +581,9 @@ console.log('AI thinking levels: ALL PASS');
   assert.ok(store.saveTurn(scope, baseKey, turn));
   assert.ok(store.saveTurn(scope, baseKey, next));
   assert.ok(store.saveTurn(scope, otherKey, turn));
-  const answer = new AiQuestionTurn(next.id, next.prompt, '**示例**\n\n第二段');
+  const answer = new AiQuestionTurn(next.id, next.prompt, '**示例**\n\n第二段', 'gemini-test');
   assert.ok(store.saveTurn(scope, baseKey, answer));
+  assert.equal(makeStore().history(scope, baseKey)[1].sourceModel, 'gemini-test');
   store = makeStore();
   assert.deepEqual(store.history(scope, baseKey), [turn, answer]);
   assert.deepEqual(store.history(scope, otherKey), [turn]);
@@ -626,3 +630,243 @@ console.log('AI thinking levels: ALL PASS');
   assert.equal(store.entryCount(scope), 0);
 }
 console.log('Single-question AI cache: ALL PASS');
+// Gemini 和多配置。仅用本地构造的数据。
+{
+  const { AiProfile, AiConnection, AiProfileBook, aiOrigin } = await import(new URL(`${base}/ai/AiProfiles.ts`, import.meta.url));
+  const { aiHeaders, aiThinkingOptions, geminiBody, geminiEndpoint, appendGeminiModels, geminiOutput, GEMINI_BASE } =
+    await import(new URL(`${base}/ai/Gemini.ts`, import.meta.url));
+  const draft = Object.assign(new AiProfile(), { name: '常用', provider: 'Gemini', model: 'gemini-3.1-flash-lite',
+    baseUrl: GEMINI_BASE, thinking: 'medium' });
+  const c = new AiConnection(draft, 'fixture');
+  assert.equal(aiHeaders(c, true)['x-goog-api-key'], c.key);
+  assert.equal(aiHeaders(c, true).Authorization, undefined);
+  assert.equal(geminiEndpoint(c, false), GEMINI_BASE + '/models/' + c.model + ':generateContent');
+  assert.equal(geminiEndpoint(c, true), GEMINI_BASE + '/models/' + c.model + ':streamGenerateContent?alt=sse');
+  assert.equal(geminiEndpoint(c, false, true, 'a+b'), GEMINI_BASE + '/models?pageToken=a%2Bb');
+  const body = JSON.parse(geminiBody(c, 'system', 'question', true));
+  assert.equal(body.systemInstruction.parts[0].text, 'system');
+  assert.equal(body.contents[0].parts[0].text, 'question');
+  assert.deepEqual(body.generationConfig.thinkingConfig, { includeThoughts: true, thinkingLevel: 'MEDIUM' });
+  c.baseUrl = 'https://ai.example.org/proxy/v1beta/models/';
+  c.model = 'models/gemini-2.5-flash';
+  assert.equal(geminiEndpoint(c, false), 'https://ai.example.org/proxy/v1beta/models/gemini-2.5-flash:generateContent');
+  assert.equal(JSON.parse(geminiBody(c, '', '', false)).generationConfig.thinkingConfig.thinkingBudget, 8192);
+  assert.deepEqual(aiThinkingOptions('Gemini', 'custom'), ['default']);
+  for (const [model, levels] of [
+    ['models/gemini-flash-latest', ['low', 'medium', 'high']],
+    ['gemini-flash-lite-latest', ['minimal', 'low', 'medium', 'high']],
+    ['gemini-pro-latest', ['low', 'medium', 'high']],
+    ['gemini-3-pro-preview', ['low', 'high']],
+    ['gemini-3.1-pro-preview-customtools', ['low', 'medium', 'high']],
+    ['gemini-3.8-flash', ['low', 'medium', 'high']],
+    ['gemini-4-neon', ['low', 'medium', 'high', 'xhigh']],
+    ['gemini-2.5-flash-preview-09-2025', ['none', 'low', 'medium', 'high']],
+    ['gemini-2.5-pro-001', ['low', 'medium', 'high']],
+    ['gemini-2.5-pro-preview-tts', []],
+    ['gemma-4-31b-it', []]
+  ]) {
+    assert.deepEqual(aiThinkingOptions('Gemini', model), ['default', ...levels], model);
+    for (const stream of [true, false]) {
+      for (const thinking of ['default', ...levels, 'max']) {
+        const config = JSON.parse(geminiBody({ ...c, model, thinking }, '', '', stream)).generationConfig?.thinkingConfig;
+        const expected = {};
+        if (stream && levels.length && thinking !== 'none') expected.includeThoughts = true;
+        if (levels.includes(thinking)) {
+          if (model.startsWith('gemini-2.5')) {
+            expected.thinkingBudget = { none: 0, low: 1024, medium: 8192, high: 24576 }[thinking];
+          } else {
+            expected.thinkingLevel = thinking.toUpperCase();
+          }
+        }
+        assert.deepEqual(config, Object.keys(expected).length ? expected : undefined, model + ' ' + thinking);
+      }
+    }
+  }
+  assert.equal(aiOrigin('https://test.org@untrusted.invalid'), '');
+  assert.equal(aiOrigin('https://test.org?q=1'), '');
+  assert.notEqual(aiOrigin(c.baseUrl), aiOrigin(GEMINI_BASE));
+  const models = [];
+  const page = JSON.stringify({ models: [
+    { name: 'models/embedding', supportedGenerationMethods: ['embedContent'] },
+    { name: 'models/flash', supportedGenerationMethods: ['generateContent'] }
+  ], nextPageToken: 'next' });
+  assert.equal(appendGeminiModels(page, models), 'next');
+  appendGeminiModels(page, models);
+  assert.deepEqual(models, ['flash']);
+  const part = (parts, finishReason) => JSON.stringify({ candidates: [{ content: { parts }, finishReason }] });
+  const chunks = [part([{ thought: true, text: '摘要' }, { text: '答' }]), part([{ text: '案' }], 'STOP')];
+  assert.equal(geminiOutput(part([{ text: '甲' }, { text: '乙' }], 'STOP'), false).text, '甲乙');
+  let summary = '', output = '';
+  const cb = new AiStreamCallback(s => summary += s, s => output = s, () => {});
+  const stream = new AiSseAccumulator(cb, true);
+  for (const ch of chunks.map(x => 'data: ' + x).join('\r\n\r\n')) stream.push(ch);
+  assert.equal(stream.finish(), '答案');
+  assert.equal(summary, '摘要');
+  assert.equal(output, '答案');
+  const cut = new AiSseAccumulator(cb, true);
+  cut.push('data: ' + chunks[0]);
+  assert.throws(() => cut.finish(), /中断/);
+  assert.throws(() => geminiOutput(part([{ text: '半截' }], 'MAX_TOKENS'), false), /上限/);
+  assert.throws(() => geminiOutput('{"promptFeedback":{"blockReason":"SAFETY"}}', true));
+  const secrets = new Map();
+  let serial = 0, disk = null, fail = false;
+  const io = {
+    id: () => String(++serial), write: data => { if (fail) return false; disk = data; return true; },
+    add: key => { const id = io.id(); secrets.set(id, key); return id; },
+    read: ref => { if (!secrets.has(ref)) throw Error('unavailable'); return secrets.get(ref); },
+    remove: ref => secrets.delete(ref)
+  };
+  const legacy = Object.assign(new AiProfile(), { model: 'deepseek-chat', baseUrl: 'https://api.deepseek.com' });
+  let book = new AiProfileBook(io);
+  fail = true;
+  assert.equal(book.load(null, legacy, 'fixture-a'), false);
+  assert.equal(book.connection.key, 'fixture-a');
+  assert.equal(secrets.size, 0);
+  fail = false;
+  book = new AiProfileBook(io);
+  assert.ok(book.load(null, legacy, 'fixture-a'));
+  const oldId = book.current().id;
+  const oldBatch = book.connection;
+  assert.equal(aiHeaders(oldBatch, false).Authorization, 'Bearer fixture-a');
+  book.save(draft, 'fixture-b');
+  const id = book.current().id;
+  assert.equal(oldBatch.model, legacy.model);
+  assert.equal(oldBatch.key, 'fixture-a');
+  assert.ok(!disk.includes('fixture-'));
+  assert.equal(book.connection.key, 'fixture-b');
+  book.select(oldId);
+  book = new AiProfileBook(io);
+  assert.ok(book.load(disk, legacy, ''));
+  assert.equal(book.connection.key, 'fixture-a');
+  book.select(id);
+  assert.equal(book.connection.thinking, 'medium');
+  assert.equal(JSON.parse(geminiBody(book.connection, '', '', false)).generationConfig.thinkingConfig.thinkingLevel, 'MEDIUM');
+  draft.id = id;
+  draft.name = '改名';
+  draft.baseUrl = 'https://custom.invalid/v1beta';
+  fail = true;
+  assert.throws(() => book.save(draft, 'fixture-c'));
+  assert.equal(book.connection.key, 'fixture-b');
+  assert.equal(secrets.size, 2);
+  fail = false;
+  book.save(draft, 'fixture-c');
+  assert.equal(book.current().name, '改名');
+  assert.equal(book.connection.baseUrl, draft.baseUrl);
+  assert.equal(secrets.size, 2);
+  book.remove(id);
+  assert.equal(book.current().id, oldId);
+  book.remove(oldId, true);
+  assert.equal(book.connection.key, '');
+  assert.equal(secrets.size, 0);
+  assert.ok(!disk.includes('fixture-'));
+
+  // 运行实际客户端。模拟分片的 UTF-8 网络回调，dataEnd 先于 HTTP 状态返回。
+  const { readFileSync } = await import('node:fs');
+  const { stripTypeScriptTypes } = await import('node:module');
+  const src = readFileSync(new URL(`${base}/ai/MisakaAiClient.ets`, import.meta.url), 'utf8')
+    .replace(/^import[\s\S]*?;\r?\n/gm, '').replace(/^export /gm, '');
+  const requests = [];
+  let status = 200;
+  const settlements = [];
+  const { parseUsage, usageRow } = await import(new URL(base + '/ai/AiUsage.ts', import.meta.url));
+  const AiUsageStore = {
+    begin: usageRow,
+    finish: (row, tokens) => settlements.push({ row, tokens })
+  };
+  let rejectOptions = false;
+  let responseStream = '';
+  const http = {
+    RequestMethod: { GET: 'GET', POST: 'POST' }, HttpDataType: { STRING: 'string' },
+    createHttp() {
+      const handlers = {};
+      return {
+        on(name, fn) { handlers[name] = fn; }, off(name) { delete handlers[name]; }, destroy() {},
+        async request(url, options) {
+          requests.push([url, options]);
+          const result = options.method === 'GET' ? (url.includes('pageToken') ? '{"models":[]}' : page) :
+            options.header.Authorization ? '{"choices":[{"message":{"content":"ok"}}]}' : chunks[1];
+          if (options.method === 'GET') return { responseCode: status, result };
+          const usage = options.header.Authorization ? { usage: { total_tokens: 22 } } :
+            { usageMetadata: { totalTokenCount: 33 } };
+          return { responseCode: status, result: JSON.stringify({ ...JSON.parse(result), ...usage }) };
+        },
+        async requestInStream(url, options) {
+          requests.push([url, options]);
+          const sse = options.header.Authorization ? 'data: {"choices":[{"delta":{"content":"正常"}}]}\n\ndata: [DONE]\n' :
+            chunks.map(chunk => 'data: ' + chunk + '\n\n').join('');
+          const unsupported = rejectOptions && JSON.parse(options.extraData).stream_options;
+          const data = unsupported ? '{"error":{"message":"unsupported stream_options"}}' : responseStream || sse;
+          for (const byte of new TextEncoder().encode(data)) handlers.dataReceive(Uint8Array.of(byte).buffer);
+          handlers.dataEnd();
+          return unsupported ? 400 : status;
+        }
+      };
+    }
+  };
+  const deps = {
+    AiUsageStore, parseUsage,
+    http, AiSseAccumulator, aiHeaders, geminiEndpoint, geminiBody, geminiOutput, appendGeminiModels,
+    validateAiConfig, normalizeChatEndpoint, buildChatRequestBody, formatAiHttpError, contentFromChatResponse,
+    freeAskUserPayload, AI_FREE_ASK_SYSTEM_PROMPT: prompts.AI_FREE_ASK_SYSTEM_PROMPT,
+    AiStreamCallback, QuestionType, singleQuestionUserPayload, parseSingleQuestionAnalysis,
+    AI_SINGLE_QUESTION_ANALYSIS_SYSTEM_PROMPT: prompts.AI_SINGLE_QUESTION_ANALYSIS_SYSTEM_PROMPT,
+    util: { TextDecoder: { create() { const d = new TextDecoder(); return { decodeToString: d.decode.bind(d) }; } } }
+  };
+  const client = Function(...Object.keys(deps), stripTypeScriptTypes(src) + '\nreturn MisakaAiClient;')(...Object.values(deps));
+  assert.deepEqual(await client.listGeminiModels(c, 30), ['flash']);
+  assert.ok(requests[1][0].endsWith('/models?pageToken=next'));
+  assert.match(await client.testConnection(c, 30), /连接成功/);
+  assert.equal(await client.freeAskStreaming(c, makeQ('q1', '问题'), 'why', cb, 30), '答案');
+  assert.match(await client.testConnection(oldBatch, 30), /连接成功/);
+  assert.equal(await client.freeAskStreaming(oldBatch, makeQ('q1', '问题'), 'why', cb, 30), '正常');
+  assert.ok(requests.every(([url, opts]) => !url.includes('fixture') && opts.maxRedirects === 0));
+  status = 429;
+  await assert.rejects(client.freeAskStreaming(c, makeQ('q1', '问题'), 'why', cb, 30), /429/);
+  assert.deepEqual(settlements.map(s => s.tokens?.total), [33, undefined, 22, undefined, undefined]);
+  assert.equal(settlements[0].row.feature, '测试连接');
+  status = 200;
+  const compatible = { ...oldBatch, provider: 'OpenAI 兼容' };
+  rejectOptions = true;
+  responseStream = 'data: {"choices":[{"delta":{"content":"ok"}}]}\n' +
+    'data: {"choices":[],"usage":{"prompt_tokens":12,"completion_tokens":8,"total_tokens":20}}\n' +
+    'data: [DONE]\n';
+  assert.equal(await client.freeAskStreaming(compatible, makeQ('q1', '问题'), 'why', cb, 30, 'a', '内科'), 'ok');
+  assert.equal(settlements.length, 6);
+  assert.equal(settlements.at(-1).row.bank, 'bank:a');
+  assert.equal(settlements.at(-1).tokens.total, 20);
+  assert.equal(JSON.parse(requests.at(-2)[1].extraData).stream_options.include_usage, true);
+  assert.equal(JSON.parse(requests.at(-1)[1].extraData).stream_options, undefined);
+  rejectOptions = false;
+  responseStream = 'data: {"candidates":[{"finishReason":"MAX_TOKENS"}],"usageMetadata":{"totalTokenCount":83}}\n';
+  await assert.rejects(client.freeAskStreaming(c, makeQ('q1', '问题'), 'why', cb, 30), /上限/);
+  assert.equal(settlements.at(-1).tokens.total, 83);
+  assert.equal(settlements.length, 7);
+  // 保存同一模型的两档强度，模拟重启与练习中切换。核对交给 HTTP 层的实际请求。
+  const flash = { ...draft, id: '', model: 'gemini-flash-lite-latest', name: '快速', thinking: 'minimal' };
+  book.save(flash, 'fixture-fast');
+  const fastId = book.current().id;
+  book.save({ ...flash, name: '深入', thinking: 'high' }, 'fixture-deep');
+  const deepId = book.current().id;
+  book = new AiProfileBook(io);
+  assert.ok(book.load(disk, legacy, ''));
+  const sentThinking = () => JSON.parse(requests.at(-1)[1].extraData).generationConfig.thinkingConfig;
+  await client.testConnection(book.connection, 30);
+  assert.deepEqual(sentThinking(), { thinkingLevel: 'HIGH' });
+  const q = makeQ('q1', '题目');
+  const text = JSON.stringify({ questionId: q.id, suggestedAnswer: 'A', analysis: '解析' });
+  responseStream = 'data: ' + part([{ text }], 'STOP') + '\n\n';
+  const pending = client.analyzeSingleQuestion(book.connection, q, ['A'], () => {}, 30, 'a', '内科');
+  book.select(fastId);
+  assert.equal((await pending).sourceModel, flash.model);
+  assert.deepEqual(sentThinking(), { includeThoughts: true, thinkingLevel: 'HIGH' });
+  responseStream = '';
+  assert.equal(await client.freeAskStreaming(book.connection, q, '为什么', cb, 30, 'a', '内科'), '答案');
+  assert.deepEqual(sentThinking(), { includeThoughts: true, thinkingLevel: 'MINIMAL' });
+  book.save({ ...flash, model: 'gemini-2.5-flash', thinking: 'none' }, 'fixture-off');
+  await client.freeAskStreaming(book.connection, q, '为什么', cb, 30, 'a', '内科');
+  assert.deepEqual(sentThinking(), { thinkingBudget: 0 });
+  book.select(deepId);
+  await client.freeAsk(book.connection, q, '为什么', 30, 'a', '内科');
+  assert.deepEqual(sentThinking(), { thinkingLevel: 'HIGH' });
+  console.log('Gemini and AI profiles: ALL PASS');
+}

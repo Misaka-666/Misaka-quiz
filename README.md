@@ -47,14 +47,15 @@
 
 在 DevEco Studio 中打开 `apps/harmony`。启动模拟器后，选择 `entry` 模块运行。真机调试请先为项目配置签名。
 
-也可以在仓库根目录用 DevEco CLI 构建。
+也可以在 Windows 上从仓库根目录构建并归档 HAP。
 
-```sh
-cd apps/harmony
-devecocli build
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File apps/harmony/build-hap.ps1
 ```
 
-未配置签名时，构建会生成 `entry/build/default/outputs/default/entry-default-unsigned.hap`。这是本地构建产物。安装到真机前需要签名。
+归档目录是 `apps/harmony/dist/haps/`。例如 `Misaka-Quiz-0.9.51-harmony-61-unsigned.hap`。同版本的新包内容有变化时会加 `-2`、`-3` 等编号，旧包会保留。真机安装需要已签名的包。
+
+DevEco Studio 构建的默认输出可用同一命令加 `-ArchiveOnly` 归档。请在下一次构建或清理前归档。
 
 ## 开发资料
 
