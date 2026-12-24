@@ -49,7 +49,7 @@ export class AiOptionAnalysis {
   }
 }
 
-function analysisForKey(entries: AiOptionAnalysis[], key: string): string {
+export function optionAnalysisForKey(entries: AiOptionAnalysis[], key: string): string {
   const normalizedKey = key.trim().toUpperCase();
   let match = '';
   for (const entry of entries) {
@@ -76,7 +76,7 @@ export class AiAnalysisSuggestion {
     this.optionAnalyses = optionAnalyses;
   }
   optionAnalysisForKey(key: string): string {
-    return analysisForKey(this.optionAnalyses, key);
+    return optionAnalysisForKey(this.optionAnalyses, key);
   }
 }
 
@@ -103,7 +103,7 @@ export class AiSingleQuestionAnalysis {
     this.optionAnalyses = optionAnalyses;
   }
   optionAnalysisForKey(key: string): string {
-    return analysisForKey(this.optionAnalyses, key);
+    return optionAnalysisForKey(this.optionAnalyses, key);
   }
 }
 

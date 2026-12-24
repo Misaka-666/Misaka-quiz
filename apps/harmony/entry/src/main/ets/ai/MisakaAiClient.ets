@@ -1,3 +1,4 @@
+import { diagnostics, LogOperation, logFeature } from '../state/Diagnostics';
 /**
  * MisakaAiClient — 平台层移植 Android ai/MisakaAiClient.kt 的网络段。
  * 收发用 @ohos.net.http：非流式 request（expectDataType STRING）+
@@ -73,15 +74,20 @@ export class MisakaAiClient {
       seen.add(token);
       const endpoint = geminiEndpoint(config, false, true, token);
       const client = http.createHttp();
+      const op = diagnostics.begin('AI 模型列表');
+      let status = 0;
       try {
         const response = await client.request(endpoint, {
           method: http.RequestMethod.GET, header: aiHeaders(config, false), usingCache: false, maxRedirects: 0,
           expectDataType: http.HttpDataType.STRING, connectTimeout: 15000,
           readTimeout: clampInt(timeoutSeconds, 15, 180) * 1000
         });
+        status = response.responseCode;
         if (response.responseCode !== 200) { throw new Error(formatAiHttpError(response.responseCode, '')); }
         token = appendGeminiModels(response.result as string, models);
+        diagnostics.end(op, '完成', status);
       } catch (err) {
+        diagnostics.end(op, status === 200 ? '解析失败' : status ? 'HTTP 异常' : '网络异常', status);
         throw aiRequestError(err);
       } finally { client.destroy(); }
     } while (token);
@@ -226,6 +232,9 @@ export class MisakaAiClient {
     const body = gemini ? geminiBody(config, systemPrompt, userPayload, false) :
       buildChatRequestBody(config.model, systemPrompt, userPayload, null, false, config.thinking);
     const client: http.HttpRequest = http.createHttp();
+    const category = logFeature(request.row.feature);
+    const op = diagnostics.begin('AI 请求', 0, category);
+    let status = 0;
     const onUsage = (raw: Object): void => { tokens = parseUsage(raw, gemini); };
     try {
       const response: http.HttpResponse = await client.request(endpoint, {
@@ -237,13 +246,18 @@ export class MisakaAiClient {
         connectTimeout: Math.min(timeoutMillis, 30000),
         readTimeout: timeoutMillis
       });
+      status = response.responseCode;
       const raw = typeof response.result === 'string' ? response.result : '';
       if (response.responseCode < 200 || response.responseCode >= 300) {
         tokens = usageFromError(raw, gemini);
         throw new Error(formatAiHttpError(response.responseCode, gemini ? '' : raw.split(config.key).join('***')));
       }
-      return gemini ? geminiOutput(raw, false, onUsage).text : contentFromChatResponse(raw, onUsage);
+      const result = gemini ? geminiOutput(raw, false, onUsage).text : contentFromChatResponse(raw, onUsage);
+      diagnostics.end(op, '完成', status, category);
+      return result;
     } catch (err) {
+      diagnostics.end(op, status === 0 ? (describeNetworkError(err) === AI_TIMEOUT_MESSAGE ? '超时' : '网络异常') :
+        status >= 200 && status < 300 ? '解析失败' : 'HTTP 异常', status, category);
       throw aiRequestError(err);
     } finally {
       AiUsageStore.finish(request, tokens);
@@ -254,7 +268,9 @@ export class MisakaAiClient {
   private static requestStream(config: AiConnection,
     systemPrompt: string, userPayload: string, callback: AiStreamCallback,
     timeoutSeconds: number, request: UsageRequest, minTimeoutSeconds: number = 30,
-    includeUsage: boolean = true): Promise<string> {
+    includeUsage: boolean = true, previous: LogOperation | null = null): Promise<string> {
+    const category = logFeature(request.row.feature);
+    const op = previous ?? diagnostics.begin('AI 流式请求', 0, category);
     const gemini = config.provider === 'Gemini';
     const endpoint = gemini ? geminiEndpoint(config, true) : normalizeChatEndpoint(config.baseUrl);
     const timeoutMillis = clampInt(timeoutSeconds, minTimeoutSeconds, 300) * 1000;
@@ -294,13 +310,15 @@ export class MisakaAiClient {
           // ponytail: destroy 失败不影响结果交付
         }
       };
-      const fail = (message: string): void => {
+      const fail = (message: string, reason: string = '解析失败'): void => {
         if (settled) {
           return;
         }
         settled = true;
         cleanup();
         AiUsageStore.finish(request, accumulator.usage);
+        diagnostics.end(op, message === AI_TIMEOUT_MESSAGE ? '超时' : responseCode >= 300 ? 'HTTP 异常' : reason,
+          responseCode, category);
         reject(new Error(message));
       };
       const finalize = (): void => {
@@ -316,7 +334,7 @@ export class MisakaAiClient {
             settled = true;
             cleanup();
             MisakaAiClient.requestStream(config, systemPrompt, userPayload, callback, timeoutSeconds,
-              request, minTimeoutSeconds, false).then(resolve, reject);
+              request, minTimeoutSeconds, false, op).then(resolve, reject);
             return;
           }
           fail(formatAiHttpError(responseCode, gemini ? '' : rawErrorBody.split(config.key).join('***')));
@@ -334,6 +352,7 @@ export class MisakaAiClient {
         settled = true;
         cleanup();
         AiUsageStore.finish(request, accumulator.usage);
+        diagnostics.end(op, '完成', responseCode, category);
         resolve(full);
       };
       client.on('dataReceive', (chunk: ArrayBuffer): void => {
@@ -361,7 +380,7 @@ export class MisakaAiClient {
         responseCode = code;
         if (ended) { finalize(); }
       }).catch((err: BusinessError): void => {
-        fail(describeNetworkError(err));
+        fail(describeNetworkError(err), accumulator.generated ? '流中断' : '网络异常');
       });
     });
   }

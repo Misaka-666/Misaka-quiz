@@ -1,3 +1,4 @@
+import { diagnostics } from './Diagnostics';
 import { asset } from '@kit.AssetStoreKit';
 import { util } from '@kit.ArkTS';
 import { http } from '@kit.NetworkKit';
@@ -60,8 +61,17 @@ export class CloudTransport {
       if (body !== undefined) { opts.extraData = body; }
       let response: http.HttpResponse;
       try { response = await client.request(this.url + '/v1/' + path, opts); }
-      catch (_) { throw new Error('无法连接服务器'); }
+      catch (_) {
+        if (path === 'commit' || path.startsWith('pull?')) {
+          diagnostics.record(path === 'commit' ? '推送' : '拉取', '网络异常');
+        }
+        throw new Error('无法连接服务器');
+      }
       const code = response.responseCode;
+      if ((path === 'commit' || path.startsWith('pull?')) && code >= 300) {
+        diagnostics.record(path === 'commit' ? '推送' : '拉取',
+          code === 409 && path === 'commit' ? '等待' : 'HTTP 异常', code);
+      }
       if (code === 401) {
         if (path === 'login') { throw new Error('账号或密码错误'); }
         throw new CloudAuthError();
@@ -162,7 +172,7 @@ export class CloudTransport {
     const res = await this.request(http.RequestMethod.POST, 'commit', JSON.stringify(out), undefined, hasNotes);
     if (res.responseCode === 409) { return -1; }
     const data = jsonRecord(JSON.parse(res.result as string) as Object);
-    if (data['ID'] !== batch.ID) { throw new Error('同步回执不匹配'); }
+    if (data['ID'] !== batch.ID) { diagnostics.record('推送', '回执不符'); throw new Error('同步回执不匹配'); }
     return Number(data['Version']);
   }
 

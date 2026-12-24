@@ -20,6 +20,7 @@ import { AiBankAnalysisCache } from '../ai/AiBankAnalysisCache';
 import { AiSingleQuestionCache } from '../ai/AiSingleQuestionCache';
 import { parseBankAnalysis, AI_BANK_ANALYSIS_MAX_QUESTIONS } from '../ai/AiCodec';
 import { appendAiReasoningPreview } from '../ai/AiSse';
+import { formatLatexDisplay } from '../state/LatexDisplayFormatter';
 import { MisakaColors, SmallChip, PillButton, StatusChip, InfoNotice, AiReasoningLine } from './common/QuizWidgets';
 
 /** 单个题库的分析面板状态（done 时 result 非空；fromCache 表示读缓存未重跑） */
@@ -563,7 +564,7 @@ struct BankListPage {
           .fontSize(13)
           .fontWeight(FontWeight.Medium)
           .fontColor(this.themeColors().PRIMARY)
-        Text(panel.result.overview)
+        Text(formatLatexDisplay(panel.result.overview))
           .fontSize(13)
           .lineHeight(20)
           .fontColor(this.themeColors().TEXT)
@@ -576,11 +577,11 @@ struct BankListPage {
             .fontColor(this.themeColors().PRIMARY)
           ForEach(panel.result.clusters, (cluster: AiBankCluster, index?: number) => {
             Column({ space: 3 }) {
-              Text(`${(index ?? 0) + 1}. ${cluster.topic}（${cluster.questionNumbers.join('、')}）`)
+              Text(`${(index ?? 0) + 1}. ${formatLatexDisplay(cluster.topic)}（${cluster.questionNumbers.join('、')}）`)
                 .fontSize(13)
                 .fontColor(this.themeColors().TEXT)
               if (cluster.reason.length > 0) {
-                Text(cluster.reason)
+                Text(formatLatexDisplay(cluster.reason))
                   .fontSize(12)
                   .fontColor(this.themeColors().TEXT_SUB)
               }
@@ -596,7 +597,7 @@ struct BankListPage {
             .fontWeight(FontWeight.Medium)
             .fontColor(this.themeColors().PRIMARY)
           ForEach(panel.result.confusingPairs, (pair: AiConfusingPair) => {
-            Text(`题 ${pair.questionA} ↔ 题 ${pair.questionB}${pair.reason.length > 0 ? `：${pair.reason}` : ''}`)
+            Text(`题 ${pair.questionA} ↔ 题 ${pair.questionB}${pair.reason.length > 0 ? `：${formatLatexDisplay(pair.reason)}` : ''}`)
               .fontSize(12)
               .lineHeight(19)
               .fontColor(this.themeColors().TEXT_SUB)
@@ -610,7 +611,7 @@ struct BankListPage {
             .fontWeight(FontWeight.Medium)
             .fontColor(this.themeColors().PRIMARY)
           ForEach(panel.result.progressions, (prog: AiProgression) => {
-            Text(`${prog.chain.join(' → ')}${prog.description.length > 0 ? `：${prog.description}` : ''}`)
+            Text(`${prog.chain.join(' → ')}${prog.description.length > 0 ? `：${formatLatexDisplay(prog.description)}` : ''}`)
               .fontSize(12)
               .lineHeight(19)
               .fontColor(this.themeColors().TEXT_SUB)
@@ -624,7 +625,7 @@ struct BankListPage {
             .fontWeight(FontWeight.Medium)
             .fontColor(this.themeColors().PRIMARY)
           ForEach(panel.result.memoryTips, (tip: string, tipIndex?: number) => {
-            Text(`${(tipIndex ?? 0) + 1}. ${tip}`)
+            Text(`${(tipIndex ?? 0) + 1}. ${formatLatexDisplay(tip)}`)
               .fontSize(12)
               .lineHeight(19)
               .fontColor(this.themeColors().TEXT_SUB)
@@ -637,7 +638,7 @@ struct BankListPage {
             .fontSize(13)
             .fontWeight(FontWeight.Medium)
             .fontColor(this.themeColors().PRIMARY)
-          Text(panel.result.reviewStrategy)
+          Text(formatLatexDisplay(panel.result.reviewStrategy))
             .fontSize(12)
             .lineHeight(19)
             .fontColor(this.themeColors().TEXT_SUB)
@@ -652,7 +653,7 @@ struct BankListPage {
           ForEach(panel.result.entityKnowledgeMap, (entity: AiEntityKnowledge) => {
             Column({ space: 3 }) {
               Row({ space: 6 }) {
-                Text(entity.entity)
+                Text(formatLatexDisplay(entity.entity))
                   .fontSize(13)
                   .fontWeight(FontWeight.Medium)
                   .fontColor(this.themeColors().TEXT)
@@ -661,7 +662,7 @@ struct BankListPage {
                 }
               }
               ForEach(entity.appearances, (app: AiEntityAppearance) => {
-                Text(`题 ${app.questionNumber}${app.knowledgePoint.length > 0 ? `：${app.knowledgePoint}` : ''}`)
+                Text(`题 ${app.questionNumber}${app.knowledgePoint.length > 0 ? `：${formatLatexDisplay(app.knowledgePoint)}` : ''}`)
                   .fontSize(12)
                   .fontColor(this.themeColors().TEXT_SUB)
                   .width('100%')

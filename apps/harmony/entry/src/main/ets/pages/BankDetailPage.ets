@@ -18,6 +18,7 @@ import {
 } from '../importer/HandbookImport';
 import { readUriBytes } from '../importer/ImportDecoder';
 import { hasStructuredAnswers } from '../importer/model/MultiBlankSupport';
+import { formatLatexDisplay } from '../state/LatexDisplayFormatter';
 import { MisakaColors, TypeBadge, PillButton, InfoNotice, OptionAnalysisText } from './common/QuizWidgets';
 
 @Entry
@@ -286,7 +287,7 @@ struct BankDetailPage {
         .fontColor(this.themeColors().TEXT_SUB)
         .width(32)
       TypeBadge({ type: question.type })
-      Text(question.question)
+      Text(formatLatexDisplay(question.question))
         .fontSize(14)
         .fontColor(this.themeColors().TEXT)
         .maxLines(2)
@@ -310,7 +311,7 @@ struct BankDetailPage {
   @Builder
   slashedRow(question: Question) {
     Row({ space: 10 }) {
-      Text(question.question)
+      Text(formatLatexDisplay(question.question))
         .fontSize(13)
         .fontColor(this.themeColors().TEXT_SUB)
         .maxLines(1)
@@ -356,7 +357,7 @@ struct BankDetailPage {
             .fontColor(this.themeColors().TEXT_SUB)
         }
       }
-      Text(question.question)
+      Text(formatLatexDisplay(question.question))
         .fontSize(18)
         .lineHeight(26)
         .width('100%')
@@ -378,7 +379,7 @@ struct BankDetailPage {
               : question.answer.some((value): boolean => value.toUpperCase() === option.key.toUpperCase()))
               ? this.themeColors().GREEN : this.themeColors().TEXT)
           Column({ space: 4 }) {
-            Text(option.text)
+            Text(formatLatexDisplay(option.text))
               .fontSize(15)
               .width('100%')
             OptionAnalysisText({ reason: option.analysis })
@@ -388,7 +389,7 @@ struct BankDetailPage {
         .alignItems(VerticalAlign.Top)
         .width('100%')
       }, (option: Option): string => `${question.id}-${option.key}`)
-      Text(`答案：${this.referenceAnswer(question)}`)
+      Text(`答案：${formatLatexDisplay(this.referenceAnswer(question))}`)
         .fontSize(15)
         .fontColor(this.themeColors().GREEN)
         .width('100%')
@@ -396,7 +397,7 @@ struct BankDetailPage {
         Text('总解析')
           .fontSize(14)
           .fontWeight(FontWeight.Medium)
-        Text(question.analysis)
+        Text(formatLatexDisplay(question.analysis))
           .fontSize(14)
           .lineHeight(22)
           .width('100%')

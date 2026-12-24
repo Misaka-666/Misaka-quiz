@@ -5,6 +5,7 @@
 import { router } from '@kit.ArkUI';
 import { QuizRepository } from '../state/QuizRepository';
 import { QuestionSearchResult, searchQuestions } from '../state/QuestionSearch';
+import { formatLatexDisplay } from '../state/LatexDisplayFormatter';
 import { Question, QuizBank, Option, DEFAULT_BANK_GROUP_NAME } from '../domain/Models';
 import { hasStructuredAnswers, expectedAnswerText } from '../importer/model/MultiBlankSupport';
 import {
@@ -250,7 +251,7 @@ struct QuestionSearchPage {
       }
       .width('100%')
 
-      Text(result.question.question.trim().length > 0 ? result.question.question : '（空题干）')
+      Text(result.question.question.trim().length > 0 ? formatLatexDisplay(result.question.question) : '（空题干）')
         .fontSize(15)
         .fontWeight(FontWeight.Medium)
         .maxLines(this.isExpanded(result) ? 10 : 3)
@@ -263,7 +264,7 @@ struct QuestionSearchPage {
         .width('100%')
 
       if (this.answerText(result.question).length > 0) {
-        Text(`答案：${this.answerText(result.question)}`)
+        Text(`答案：${formatLatexDisplay(this.answerText(result.question))}`)
           .fontSize(13)
           .fontColor(this.themeColors().TEXT_SUB)
           .maxLines(this.isExpanded(result) ? 10 : 1)
@@ -275,7 +276,7 @@ struct QuestionSearchPage {
         Divider().color(this.themeColors().BORDER)
         ForEach(result.question.options, (option: Option) => {
           Column({ space: 3 }) {
-            Text(`${option.key}. ${option.text}`)
+            Text(`${option.key}. ${formatLatexDisplay(option.text)}`)
               .fontSize(13)
               .width('100%')
             OptionAnalysisText({ reason: option.analysis })
@@ -283,7 +284,7 @@ struct QuestionSearchPage {
           .width('100%')
         }, (option: Option): string => option.key)
         if (result.question.analysis.trim().length > 0) {
-          Text(`总解析：${result.question.analysis}`)
+          Text(`总解析：${formatLatexDisplay(result.question.analysis)}`)
             .fontSize(13)
             .fontColor(this.themeColors().TEXT_SUB)
             .width('100%')

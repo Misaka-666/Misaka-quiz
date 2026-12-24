@@ -1,4 +1,9 @@
+import { diagnostics, revisionTag, LogOperation } from './Diagnostics';
 import { jsonRecord, jsonArray, newPracticeId } from './PracticeData';
+import {
+  MAX_SAVED_PRACTICES, hasSubmittedAnswer, snapshotLastActiveAt, snapshotSessionId,
+  snapshotUsesBank, snapshotBanksExist, computeSavedRetention, shallowCopyRecord
+} from './PracticeRetention';
 import type { HandbookQuestion } from '../importer/HandbookIndex';
 import {
   HandbookArchive, HandbookImportPreview, previewHandbookImport, mergeHandbookAttempts
@@ -8,7 +13,7 @@ import { common } from '@kit.AbilityKit';
 import { util } from '@kit.ArkTS';
 import { AiUsageStore } from '../ai/AiUsageStore';
 import { fileIo } from '@kit.CoreFileKit';
-import { FileStore } from './FileStore';
+import { FileStore, StoreResult } from './FileStore';
 import { PendingNoteEntry, readPendingNotes } from './PendingNotes';
 import { CloudSync } from './CloudSync';
 import { AppSettings } from './AppSettings';
@@ -101,6 +106,9 @@ export class QuizRepository {
   private context: common.UIAbilityContext | null = null;
   private practiceSaveTimer: number = -1;
   private saveFailed: boolean = false;
+  private switchingPractice: boolean = false;
+  private practicePageActive: boolean = false;
+  deferredPracticeSession: Record<string, Object> = {};
   banks: QuizBank[] = [];
   activeBankId: string = '';
   // 空值表示跟随当前题库。练习页也可以单独选库，不改变考试或错题本的当前库。
@@ -135,8 +143,12 @@ export class QuizRepository {
 
   init(context: common.UIAbilityContext): void {
     this.context = context;
+    this.pendingChange = 0;
     AiUsageStore.init(context.filesDir);
-    const state = FileStore.readJson(context.filesDir, STATE_FILE);
+    const read = diagnostics.begin('读取存档');
+    const status = new StoreResult();
+    const state = FileStore.readJson(context.filesDir, STATE_FILE, status);
+    diagnostics.end(read, status.result);
     let repaired = false;
     if (state !== null) {
       this.loadFromState(state);
@@ -146,18 +158,40 @@ export class QuizRepository {
     this.practice = new PracticeSessionCore(host);
     if (state !== null && isJsonObject(state['practiceSession'])) {
       const snapshot = state['practiceSession'] as Record<string, Object>;
-      if (this.practice.restoreSnapshot(snapshot) && repairJudgeSnapshot(snapshot)) {
+      const restored = this.practice.restoreSnapshot(snapshot);
+      if (restored && repairJudgeSnapshot(snapshot)) {
         this.practice.restoreSnapshot(snapshot);
         repaired = true;
       }
+      if (Object.keys(snapshot).length > 0) {
+        this.logPractice(this.practice.isEditingAnswer() ? '恢复草稿' : '恢复练习', restored ? '完成' : '失败');
+      }
     }
+    this.deferredPracticeSession = {};
+    let overflowEvicts: Record<string, Object>[] = [];
     if (state !== null) {
-      this.savedPractices = toJsonArray(state['savedPractices']).filter((v: Object): boolean => isJsonObject(v))
+      if (isJsonObject(state['deferredPracticeSession'])) {
+        const deferred = state['deferredPracticeSession'] as Record<string, Object>;
+        if (snapshotSessionId(deferred).length > 0) {
+          if (repairJudgeSnapshot(deferred)) { repaired = true; }
+          this.deferredPracticeSession = deferred;
+        }
+      }
+      const rawSaved = toJsonArray(state['savedPractices']).filter((v: Object): boolean => isJsonObject(v))
         .map((v: Object): Record<string, Object> => v as Record<string, Object>);
       this.completedPracticeIds = toJsonArray(state['completedPracticeIds']).filter((v: Object): boolean => typeof v === 'string')
         .map((v: Object): string => v as string);
-      for (const snapshot of this.savedPractices) {
+      for (const snapshot of rawSaved) {
         if (repairJudgeSnapshot(snapshot)) { repaired = true; }
+      }
+      const activeId = this.practice.questions.length > 0 ? this.practice.sessionId : '';
+      const retention = computeSavedRetention(rawSaved, activeId, this.completedPracticeIds, MAX_SAVED_PRACTICES, this.validBankIds());
+      this.savedPractices = retention.saved;
+      overflowEvicts = retention.evicted.concat(retention.unqualified);
+      if (retention.evicted.length) { diagnostics.record('超限淘汰', '完成', retention.evicted.length); }
+      if (retention.unqualified.length) { diagnostics.record('不符合暂存条件', '完成', retention.unqualified.length); }
+      if (!state['cloud'] && rawSaved.length > MAX_SAVED_PRACTICES) {
+        repaired = true;
       }
       for (const record of this.studyRecords) {
         if (repairJudgeRecord(record)) { repaired = true; }
@@ -169,28 +203,128 @@ export class QuizRepository {
         return !remove;
       });
     }
+    this.observeAllPracticeTimes();
     this.exam = new ExamSessionCore(host);
     this.exam.examOptionShufflePrefEnabled = this.settings.examOptionShuffleEnabled;
     this.cloud.saveLocal = (): boolean => this.persist();
+    this.cloud.protectActive = (): boolean => this.practicePageActive;
     this.cloud.saveState = (data: Record<string, Object>, apply: boolean): boolean => {
-      if (apply) { this.validateCloud(data); }
-      if (!FileStore.writeTextAtomic(context.filesDir, STATE_FILE, JSON.stringify(data))) { return false; }
+      const local = this.localWrite !== null;
+      const op = this.localWrite ?? diagnostics.begin('同步落盘');
+      const write = new StoreResult();
+      let saved = false;
+      try {
+        write.result = '存档校验失败';
+        if (apply) { this.validateCloud(data); }
+        write.result = '序列化失败';
+        const text = JSON.stringify(data);
+        write.result = '写入失败';
+        saved = FileStore.writeTextAtomic(context.filesDir, STATE_FILE, text, write);
+      } finally {
+        const rev = jsonRecord(data['practiceSession'])['revision'];
+        diagnostics.end(op, saved ? '完成' : write.result, local ? this.pendingChange : 0,
+          local && this.pendingChange ? this.changeNumber : 0, typeof rev === 'string' ? revisionTag(rev) : 0);
+        if (local) { this.localWrite = null; }
+      }
+      if (!saved) { return false; }
       if (apply) {
         this.loadFromState(data);
         this.onNotesReloaded();
         this.savedPractices = data['savedPractices'] as Record<string, Object>[];
         this.completedPracticeIds = data['completedPracticeIds'] as string[];
+        this.deferredPracticeSession = isJsonObject(data['deferredPracticeSession']) &&
+          snapshotSessionId(data['deferredPracticeSession'] as Record<string, Object>).length > 0
+          ? data['deferredPracticeSession'] as Record<string, Object> : {};
         const current = jsonRecord(data['practiceSession']);
-        if (this.practice.questions.length && current['sessionId']) {
-          this.practice.sessionId = current['sessionId'] as string;
-        } else if (this.practice.questions.length) {
-          this.practice.resetState();
+        diagnostics.record(this.practicePageActive ? '保护答题现场' : '应用云端进度', '完成', 0, 0, null,
+          revisionTag(String(current['revision'] ?? '')));
+        if (this.practicePageActive) {
+          // 正在答题页查看时不强制替换题目和作答；仅当同步为同一现场分叉出相同修订的 parked 副本时对齐编号。
+          if (this.practice.questions.length > 0 && snapshotSessionId(current).length > 0 &&
+            this.practice.revision === String(current['revision'] ?? '')) {
+            this.practice.sessionId = snapshotSessionId(current);
+          }
+        } else {
+          this.practice.beginTransaction();
+          try {
+            if (snapshotSessionId(current).length > 0) {
+              this.practice.restoreSnapshot(current);
+            } else if (this.practice.questions.length > 0) {
+              this.practice.resetState();
+            }
+          } finally {
+            this.practice.endTransaction();
+          }
         }
+        this.observeAllPracticeTimes();
       }
       return true;
     };
     this.cloud.init(context.filesDir, state);
+    if (this.cloud.enabled() && overflowEvicts.length > 0) {
+      this.cloud.stageEvictCandidates(overflowEvicts);
+    }
+    // 冷启动时不在答题页：若上次异常退出留下了未修改的 parked 现场与待切换账号当前练习，直接恢复账号当前练习。
+    if (snapshotSessionId(this.deferredPracticeSession).length > 0 &&
+      this.practice.questions.length > 0 && this.cloud.isParked(this.practice.sessionId, this.practice.revision)) {
+      this.practice.beginTransaction();
+      try {
+        if (!this.practice.restoreSnapshot(this.deferredPracticeSession)) {
+          this.practice.resetState();
+        }
+      } finally {
+        this.practice.endTransaction();
+      }
+      this.deferredPracticeSession = {};
+      this.observeAllPracticeTimes();
+      repaired = true;
+    }
     if (repaired) { this.persist(); }
+  }
+
+  private validBankIds(): Set<string> {
+    const ids = new Set<string>();
+    for (const bank of this.banks) {
+      ids.add(bank.id);
+    }
+    return ids;
+  }
+
+  private observeAllPracticeTimes(): void {
+    if (this.practice.questions.length > 0) {
+      this.practice.observeActiveAt(this.practice.lastActiveAt);
+    }
+    if (snapshotSessionId(this.deferredPracticeSession).length > 0) {
+      this.practice.observeActiveAt(snapshotLastActiveAt(this.deferredPracticeSession));
+    }
+    for (const saved of this.savedPractices) {
+      this.practice.observeActiveAt(snapshotLastActiveAt(saved));
+    }
+  }
+
+  setPracticePageActive(active: boolean): void {
+    this.practicePageActive = active;
+  }
+
+  leavePracticePage(): boolean {
+    this.practicePageActive = false;
+    if (this.practice.questions.length > 0 && this.cloud.isParked(this.practice.sessionId, this.practice.revision)) {
+      this.practice.beginTransaction();
+      try {
+        if (snapshotSessionId(this.deferredPracticeSession).length > 0 &&
+          this.practice.restoreSnapshot(this.deferredPracticeSession)) {
+          this.logPractice('应用暂缓进度');
+          this.deferredPracticeSession = {};
+        } else {
+          this.deferredPracticeSession = {};
+          this.practice.resetState();
+        }
+      } finally {
+        this.practice.endTransaction();
+      }
+      this.observeAllPracticeTimes();
+    }
+    return this.persist();
   }
 
   private validateCloud(state: Record<string, Object>): void {
@@ -203,6 +337,10 @@ export class QuizRepository {
     const active = jsonRecord(state['practiceSession']);
     const snapshots = jsonArray(state['savedPractices']).slice();
     if (active['sessionId']) { snapshots.push(active); }
+    if (isJsonObject(state['deferredPracticeSession'])) {
+      const deferred = state['deferredPracticeSession'] as Record<string, Object>;
+      if (deferred['sessionId']) { snapshots.push(deferred); }
+    }
     for (const raw of snapshots) {
       if (!new PracticeSessionCore(host).restoreSnapshot(jsonRecord(raw))) { throw new Error('练习缺少题库或作答'); }
     }
@@ -244,6 +382,7 @@ export class QuizRepository {
     };
     host.now = (): number => Date.now();
     host.checkpoint = (draft: boolean = false): void => {
+      if (draft) { repo.logPractice('保存草稿', '已排队', true); }
       if (repo.cloud.enabled() && draft) { repo.cloud.checkpoint(true); }
       else { repo.schedulePracticeSave(); }
     };
@@ -251,7 +390,14 @@ export class QuizRepository {
       if (repo.cloud.enabled()) { repo.cloud.checkpoint(false); }
       else { repo.schedulePracticeSave(); }
     };
-    host.persist = (): void => {
+    host.persist = (event: string = ''): void => {
+      if (event === '交卷') {
+        const exam = diagnostics.begin('交卷', repo.exam.questions.length);
+        const ok = repo.persist();
+        diagnostics.end(exam, ok ? '完成' : '写入失败');
+        return;
+      }
+      if (event) { repo.logPractice(event, '已排队', true); }
       repo.persist();
     };
     return host;
@@ -570,8 +716,127 @@ export class QuizRepository {
     if (distinct.length === 0) {
       return false;
     }
-    return this.practice.start(distinct, ALL_QUESTION_TYPES.slice(), randomize, PRACTICE_MODE_INSTANT,
-      this.settings.resolvePreferredBatchGroupSize(), null, sourceLabel, reciteMode);
+    return this.runPracticeTransaction((): boolean =>
+      this.practice.start(distinct, ALL_QUESTION_TYPES.slice(), randomize, PRACTICE_MODE_INSTANT,
+        this.settings.resolvePreferredBatchGroupSize(), null, sourceLabel, reciteMode)
+    );
+  }
+
+  /** 普通随机/自定义练习统一启动事务：自动保留有效旧练习并原子落盘，失败回滚。 */
+  startPractice(
+    items: PracticeQuestionSource[],
+    allowedTypes: string[],
+    randomize: boolean,
+    practiceMode: string,
+    batchGroupSize: number,
+    sessionScopeType: string | null,
+    sessionScopeName: string | null,
+    reciteMode: boolean | null = null
+  ): boolean {
+    return this.runPracticeTransaction((): boolean =>
+      this.practice.start(items, allowedTypes, randomize, practiceMode, batchGroupSize,
+        sessionScopeType, sessionScopeName, reciteMode)
+    );
+  }
+
+  /** 顺序刷题统一启动事务：合并中间检查点，自动保留有效旧练习，失败回滚。 */
+  startSequentialPractice(
+    items: PracticeQuestionSource[],
+    allowedTypes: string[],
+    questionCount: number,
+    startMode: string,
+    customStartNumber: number,
+    progressKey: string,
+    progressValue: number | null,
+    practiceMode: string,
+    batchGroupSize: number,
+    scopeLabel: string,
+    scopeType: string | null = null
+  ): boolean {
+    return this.runPracticeTransaction((): boolean =>
+      this.practice.startSequential(items, allowedTypes, questionCount, startMode, customStartNumber,
+        progressKey, progressValue, practiceMode, batchGroupSize, scopeLabel, scopeType)
+    );
+  }
+
+  private cancelPendingSaveTimer(): void {
+    if (this.practiceSaveTimer >= 0) {
+      clearTimeout(this.practiceSaveTimer);
+      this.practiceSaveTimer = -1;
+    }
+  }
+
+  private restorePracticeTransaction(
+    previousSnapshot: Record<string, Object>,
+    previousSaved: Record<string, Object>[],
+    previousDeferred: Record<string, Object>
+  ): void {
+    this.cancelPendingSaveTimer();
+    this.practice.beginTransaction();
+    try {
+      this.savedPractices = previousSaved;
+      this.deferredPracticeSession = previousDeferred;
+      if (Object.keys(previousSnapshot).length > 0) {
+        this.practice.restoreSnapshot(previousSnapshot);
+      } else {
+        this.practice.resetState();
+      }
+    } finally {
+      this.practice.endTransaction();
+    }
+  }
+
+  private runPracticeTransaction(starter: () => boolean): boolean {
+    if (this.switchingPractice) {
+      return false;
+    }
+    this.switchingPractice = true;
+    try {
+      this.cancelPendingSaveTimer();
+      const previousSnapshot = this.practice.snapshot();
+      const previousSaved = this.savedPractices.slice();
+      const previousDeferred = this.deferredPracticeSession;
+      this.practice.beginTransaction();
+      let started = false;
+      try {
+        started = starter();
+        if (!started) {
+          return false;
+        }
+        const candidates: Record<string, Object>[] = previousSaved.slice();
+        if (snapshotSessionId(previousDeferred).length > 0 && hasSubmittedAnswer(previousDeferred)) {
+          const demotedDeferred = shallowCopyRecord(previousDeferred);
+          demotedDeferred['isCurrent'] = false;
+          candidates.push(demotedDeferred);
+        }
+        if (Object.keys(previousSnapshot).length > 0 && hasSubmittedAnswer(previousSnapshot)) {
+          const demoted = shallowCopyRecord(previousSnapshot);
+          demoted['isCurrent'] = false;
+          candidates.push(demoted);
+        }
+        const retention = computeSavedRetention(candidates, this.practice.sessionId,
+          this.completedPracticeIds, MAX_SAVED_PRACTICES);
+        if (retention.evicted.length) { diagnostics.record('超限淘汰', '已排队', retention.evicted.length); }
+        if (retention.unqualified.length) { diagnostics.record('不符合暂存条件', '完成', retention.unqualified.length); }
+        diagnostics.record('暂存练习', '已排队', retention.saved.length);
+        this.savedPractices = retention.saved;
+        this.deferredPracticeSession = {};
+      } catch (_err) {
+        this.restorePracticeTransaction(previousSnapshot, previousSaved, previousDeferred);
+        return false;
+      } finally {
+        this.practice.endTransaction();
+      }
+      this.logPractice('开始练习', '已排队');
+      if (!this.persist()) {
+        diagnostics.record('切换练习', '失败');
+        this.restorePracticeTransaction(previousSnapshot, previousSaved, previousDeferred);
+        return false;
+      }
+      return true;
+    } finally {
+      this.switchingPractice = false;
+    }
   }
 
   importWebBankJson(rawText: string, fallbackName: string): QuizBank | null {
@@ -690,6 +955,19 @@ export class QuizRepository {
     }
   }
 
+  private changeNumber: number = 0;
+  private pendingChange: number = 0;
+  private localWrite: LogOperation | null = null;
+
+  private logPractice(event: string, result: string = '完成', change: boolean = false): void {
+    if (change) {
+      this.changeNumber++;
+      if (!this.pendingChange) { this.pendingChange = this.changeNumber; }
+    }
+    diagnostics.record(event, result, this.practice.questions.length ? this.practice.index + 1 : 0,
+      this.practice.answerResults.size, null, revisionTag(this.practice.revision), change ? this.changeNumber : 0);
+  }
+
   private schedulePracticeSave(): void {
     // ponytail: 复用原子状态文件，最多每 250ms 写一次；大题库若出现卡顿再拆分会话存储。
     if (this.practiceSaveTimer >= 0) { return; }
@@ -698,13 +976,24 @@ export class QuizRepository {
 
   persist(nextWrongBook: WrongQuestionEntry[] = this.wrongBook, nextRecords: StudyRecord[] = this.studyRecords,
     nextHandbookKeys: Record<string, string[]> = this.handbookImportedKeys): boolean {
-    if (this.practiceSaveTimer >= 0) {
-      clearTimeout(this.practiceSaveTimer);
-      this.practiceSaveTimer = -1;
-    }
+    this.cancelPendingSaveTimer();
     const context = this.context;
     if (context === null) {
       return false;
+    }
+    // 若用户对被保护的本机现场做了实际作答（已不再处于 parked），立即晋升为当前练习并将待切换练习降级到暂存。
+    if (snapshotSessionId(this.deferredPracticeSession).length > 0 && this.practice.questions.length > 0 &&
+      !this.cloud.isParked(this.practice.sessionId, this.practice.revision)) {
+      this.practice.isCurrent = true;
+      const candidates = this.savedPractices.slice();
+      if (hasSubmittedAnswer(this.deferredPracticeSession)) {
+        const demoted = shallowCopyRecord(this.deferredPracticeSession);
+        demoted['isCurrent'] = false;
+        candidates.push(demoted);
+      }
+      this.savedPractices = computeSavedRetention(candidates, this.practice.sessionId,
+        this.completedPracticeIds, MAX_SAVED_PRACTICES).saved;
+      this.deferredPracticeSession = {};
     }
     const banks: Object[] = [];
     for (const bank of this.banks) {
@@ -748,7 +1037,20 @@ export class QuizRepository {
       'practiceSession': this.practice.snapshot(),
       'savedPractices': this.savedPractices, 'completedPracticeIds': this.completedPracticeIds
     };
-    const saved = this.cloud.capture(state);
+    if (snapshotSessionId(this.deferredPracticeSession).length > 0) {
+      state['deferredPracticeSession'] = this.deferredPracticeSession;
+    }
+    this.localWrite = diagnostics.begin('本机保存');
+    let saved = false;
+    try {
+      saved = this.cloud.capture(state);
+    } finally {
+      if (this.localWrite !== null) {
+        diagnostics.end(this.localWrite, saved ? '无需更新' : '失败', this.pendingChange, this.pendingChange ? this.changeNumber : 0);
+        this.localWrite = null;
+      }
+      if (saved) { this.pendingChange = 0; }
+    }
     if (!saved && !this.saveFailed) {
       promptAction.showToast({ message: '保存失败，请检查存储空间，暂时不要关闭应用。' });
     }
@@ -797,22 +1099,87 @@ export class QuizRepository {
     if (this.practice.reciteMode === null) { this.practice.reciteMode = this.settings.practiceReciteModeEnabled; }
     if (this.practice.shuffleEnabled === null) { this.practice.shuffleEnabled = this.settings.practiceOptionShuffleEnabled; }
     if (this.persist()) { return true; }
-    this.practice.restoreSnapshot(previous);
+    this.practice.beginTransaction();
+    try {
+      this.practice.restoreSnapshot(previous);
+    } finally {
+      this.practice.endTransaction();
+    }
     return false;
+  }
+
+  hasSavedPractice(sessionId: string): boolean {
+    return sessionId.length > 0 &&
+      this.savedPractices.some((s: Record<string, Object>): boolean => snapshotSessionId(s) === sessionId);
+  }
+
+  /** 按会话编号恢复历史暂存练习：先移出目标再计算保留范围，保存失败完整回滚。 */
+  resumeSavedPractice(sessionId: string): boolean {
+    if (this.switchingPractice || sessionId.length === 0) {
+      return false;
+    }
+    const targetIndex = this.savedPractices.findIndex(
+      (s: Record<string, Object>): boolean => snapshotSessionId(s) === sessionId
+    );
+    if (targetIndex < 0) {
+      return false;
+    }
+    this.switchingPractice = true;
+    try {
+      this.cancelPendingSaveTimer();
+      const previousSnapshot = this.practice.snapshot();
+      const previousSaved = this.savedPractices.slice();
+      const previousDeferred = this.deferredPracticeSession;
+      const target = previousSaved[targetIndex];
+      this.practice.beginTransaction();
+      let restored = false;
+      try {
+        restored = this.practice.restoreSnapshot(target);
+        if (!restored) {
+          return false;
+        }
+        this.practice.markResumed();
+        const candidates = previousSaved.filter((_v: Record<string, Object>, i: number): boolean => i !== targetIndex);
+        if (snapshotSessionId(previousDeferred).length > 0 &&
+          snapshotSessionId(previousDeferred) !== sessionId && hasSubmittedAnswer(previousDeferred)) {
+          const demotedDeferred = shallowCopyRecord(previousDeferred);
+          demotedDeferred['isCurrent'] = false;
+          candidates.push(demotedDeferred);
+        }
+        if (Object.keys(previousSnapshot).length > 0 && hasSubmittedAnswer(previousSnapshot)) {
+          const demoted = shallowCopyRecord(previousSnapshot);
+          demoted['isCurrent'] = false;
+          candidates.push(demoted);
+        }
+        const retention = computeSavedRetention(candidates, this.practice.sessionId,
+          this.completedPracticeIds, MAX_SAVED_PRACTICES);
+        if (retention.evicted.length) { diagnostics.record('超限淘汰', '已排队', retention.evicted.length); }
+        if (retention.unqualified.length) { diagnostics.record('不符合暂存条件', '完成', retention.unqualified.length); }
+        diagnostics.record('暂存练习', '已排队', retention.saved.length);
+        this.savedPractices = retention.saved;
+        this.deferredPracticeSession = {};
+      } catch (_err) {
+        this.restorePracticeTransaction(previousSnapshot, previousSaved, previousDeferred);
+        return false;
+      } finally {
+        this.practice.endTransaction();
+      }
+      this.logPractice('恢复暂存', '已排队');
+      if (!this.persist()) {
+        diagnostics.record('切换练习', '失败');
+        this.restorePracticeTransaction(previousSnapshot, previousSaved, previousDeferred);
+        return false;
+      }
+      return true;
+    } finally {
+      this.switchingPractice = false;
+    }
   }
 
   switchSavedPractice(index: number): boolean {
     if (index < 0 || index >= this.savedPractices.length) { return false; }
-    const previous = this.practice.snapshot();
-    const saved = this.savedPractices.slice();
-    const target = this.savedPractices[index];
-    if (!this.practice.restoreSnapshot(target)) { return false; }
-    this.savedPractices = saved.filter((_v: Record<string, Object>, i: number): boolean => i !== index);
-    if (Object.keys(previous).length > 0) { this.savedPractices.push(previous); }
-    if (this.persist()) { return true; }
-    this.savedPractices = saved;
-    if (Object.keys(previous).length > 0) { this.practice.restoreSnapshot(previous); } else { this.practice.resetState(); }
-    return false;
+    const sid = snapshotSessionId(this.savedPractices[index]);
+    return sid.length > 0 ? this.resumeSavedPractice(sid) : false;
   }
 
   // ---------- 备份导入/导出（M6，协议对齐 Android backup.json v3 + web_backup） ----------
@@ -853,7 +1220,8 @@ export class QuizRepository {
   }
 
   /** ZIP（PK 魔数/后缀）或 JSON 文本 → 返回用户可读结果消息 */
-  async importBackupBytes(fileName: string, bytes: ArrayBuffer): Promise<string> {
+  async importBackupBytes(fileName: string, bytes: ArrayBuffer, status: StoreResult = new StoreResult()): Promise<string> {
+    status.result = '读取失败';
     if (bytes.byteLength === 0) {
       return '导入失败：文件内容为空。';
     }
@@ -866,17 +1234,18 @@ export class QuizRepository {
       if (content === null) {
         return '导入失败：ZIP 备份无法读取。';
       }
-      return this.applyBackupImport(content.jsonText, content.assets);
+      return this.applyBackupImport(content.jsonText, content.assets, status);
     }
-    return this.applyBackupImport(util.TextDecoder.create('utf-8').decodeWithStream(view), new Map<string, Uint8Array>());
+    return this.applyBackupImport(util.TextDecoder.create('utf-8').decodeWithStream(view), new Map<string, Uint8Array>(), status);
   }
 
-  private applyBackupImport(jsonText: string, zipAssets: Map<string, Uint8Array>): string {
+  private applyBackupImport(jsonText: string, zipAssets: Map<string, Uint8Array>, status: StoreResult): string {
     const context = this.context;
     if (context === null) {
       return '导入失败：内部状态未初始化。';
     }
     // 图片资产统一落到独立会话目录，避免与旧引用冲突（对齐 Android question_assets/backup_<ts>）
+    status.result = '建目录失败';
     const assetDir = `${context.filesDir}/question_assets/backup_${Date.now()}`;
     try {
       fileIo.mkdirSync(assetDir, true);
@@ -895,6 +1264,7 @@ export class QuizRepository {
         return null;
       }
     };
+    status.result = '解析失败';
     const outcome = importBackupText(jsonText, this.banks, zipAssets, writeAsset,
       (): string => util.generateRandomUUID(true), Date.now());
     if (!outcome.ok) {
@@ -914,14 +1284,21 @@ export class QuizRepository {
       this.activeBankId = outcome.banks[0].id;
     }
     this.followActiveBank();
-    this.practice.resetState();
+    // 合并导入仅追加新题库，尽量保留仍有效的当前练习和暂存练习。
+    const validIds = this.validBankIds();
+    this.savedPractices = this.savedPractices.filter((s: Record<string, Object>): boolean => snapshotBanksExist(s, validIds));
+    if (this.practice.questions.length > 0 && !snapshotBanksExist(this.practice.snapshot(), validIds)) {
+      this.practice.beginTransaction();
+      try { this.practice.resetState(); } finally { this.practice.endTransaction(); }
+    }
     this.exam.reset();
-    this.persist();
+    status.result = this.persist() ? '完成' : '写入失败';
     return outcome.message;
   }
 
   /** 清除本地全部数据（设置项保留，对齐 Android clearAllLocalData） */
   clearAllLocalData(): void {
+    this.cancelPendingSaveTimer();
     this.cloud.clearLocal();
     this.pendingNotes = [];
     this.banks = [];
@@ -933,11 +1310,19 @@ export class QuizRepository {
     this.practiceSequentialProgress = {};
     this.savedPractices = [];
     this.completedPracticeIds = [];
+    this.deferredPracticeSession = {};
     this.activeBankId = '';
     this.followActiveBank();
-    this.practice.resetState();
+    this.practice.beginTransaction();
+    try {
+      this.practice.resetObservedActiveAt();
+      this.practice.resetState();
+    } finally {
+      this.practice.endTransaction();
+    }
     this.exam.reset();
     if (!this.persist()) { throw new Error('本机清除失败，请重试'); }
+    this.pendingChange = 0;
   }
 
   // ---------- 题库 CRUD ----------
@@ -949,7 +1334,8 @@ export class QuizRepository {
     this.banks.push(bank);
     this.activeBankId = bank.id;
     this.followActiveBank();
-    this.persist();
+    const saved = this.persist();
+    diagnostics.record('导入入库', saved ? '完成' : '写入失败', questions.length);
     return bank;
   }
 
@@ -983,11 +1369,16 @@ export class QuizRepository {
     if (this.activeBankId === bankId) {
       this.activeBankId = this.banks.length > 0 ? this.banks[0].id : '';
     }
-    this.savedPractices = this.savedPractices.filter((saved: Record<string, Object>): boolean => {
-      const refs = saved['banks'] as Record<string, Object>;
-      return refs !== undefined && !Object.keys(refs).some((key: string): boolean => refs[key] === bankId);
-    });
-    this.practice.resetState();
+    this.savedPractices = this.savedPractices.filter((saved: Record<string, Object>): boolean =>
+      !snapshotUsesBank(saved, bankId));
+    if (snapshotSessionId(this.deferredPracticeSession).length > 0 &&
+      snapshotUsesBank(this.deferredPracticeSession, bankId)) {
+      this.deferredPracticeSession = {};
+    }
+    if (this.practice.questions.length > 0 && snapshotUsesBank(this.practice.snapshot(), bankId)) {
+      this.practice.beginTransaction();
+      try { this.practice.resetState(); } finally { this.practice.endTransaction(); }
+    }
     this.exam.reset();
     this.persist();
   }

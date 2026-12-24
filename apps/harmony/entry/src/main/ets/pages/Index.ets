@@ -11,6 +11,7 @@ import { util } from '@kit.ArkTS';
 import { resourceManager } from '@kit.LocalizationKit';
 import { common } from '@kit.AbilityKit';
 import { QuizRepository } from '../state/QuizRepository';
+import { MAX_SAVED_PRACTICES, snapshotLastActiveAt, snapshotSessionId } from '../state/PracticeRetention';
 import { ThemeMode } from '../state/QuizTheme';
 import { BankGroup, bankGroups } from '../state/BankGroups';
 import { Question, QuestionType, QuizBank } from '../domain/Models';
@@ -20,7 +21,8 @@ import {
   PracticeQuestionSource
 } from '../state/PracticeSessionCore';
 import {
-  MisakaColors, PillButton, SmallChip, SettingToggleRow, InfoNotice, TYPE_COMPACT_LABELS, APP_VERSION_LABEL
+  MisakaColors, PillButton, SmallChip, SettingToggleRow, InfoNotice, TYPE_COMPACT_LABELS, APP_VERSION_LABEL,
+  formatShortTimestamp
 } from './common/QuizWidgets';
 import { ImportPage } from './ImportPage';
 import { notifySharePageReady } from '../importer/SharedQuestionImport';
@@ -67,6 +69,7 @@ struct Index {
   @State splashProgress: number = 0;
   private wideListener: mediaquery.MediaQueryListener | null = null;
   private splashLaunched: boolean = false;
+  private launchingPractice: boolean = false;
   // 练习设置态（记住偏好）
   @State orderMode: string = PRACTICE_ORDER_RANDOM;
   @State startMode: string = SEQUENTIAL_START_LAST;
@@ -207,23 +210,13 @@ struct Index {
   // ---------- 启动练习 ----------
 
   private startPractice(): void {
-    if (this.repo.practice.questions.length > 0) {
-      this.getUIContext().showAlertDialog({
-        message: '开始新练习将结束上次练习。',
-        primaryButton: { value: '开始新练习', action: (): void => {
-          this.repo.practice.endSession();
-          this.beginPractice();
-        } },
-        secondaryButton: { value: '继续上次练习', action: (): void => {
-          router.pushUrl({ url: 'pages/PracticePage' });
-        } }
-      });
-      return;
-    }
     this.beginPractice();
   }
 
   private beginPractice(): void {
+    if (this.launchingPractice) {
+      return;
+    }
     const pool = this.repo.poolSources();
     if (pool.length === 0 || this.selectedAvailable() <= 0) {
       return;
@@ -234,19 +227,60 @@ struct Index {
     let started = false;
     const scopeLabel = this.repo.practiceLabel();
     if (this.orderMode === PRACTICE_ORDER_SEQUENTIAL) {
-      started = this.repo.practice.startSequential(pool, types, this.resolvedCount(), this.startMode,
+      started = this.repo.startSequentialPractice(pool, types, this.resolvedCount(), this.startMode,
         this.customStart, this.repo.sequentialProgressKey(), this.repo.sequentialProgressValue(),
         this.practiceMode, batchGroupSize, scopeLabel, this.repo.practiceScopeType);
     } else {
       const picked = this.pickRandom(pool, types, this.resolvedCount());
-      started = this.repo.practice.start(picked, types, true, this.practiceMode, batchGroupSize, this.repo.practiceScopeType, scopeLabel);
+      started = this.repo.startPractice(picked, types, true, this.practiceMode, batchGroupSize,
+        this.repo.practiceScopeType, scopeLabel);
     }
     if (!started) {
       return;
     }
-    this.repo.persist();
     this.persistPracticePreferences();
-    router.pushUrl({ url: 'pages/PracticePage' });
+    this.launchingPractice = true;
+    this.bump();
+    router.pushUrl({ url: 'pages/PracticePage' }).catch((): void => {
+      this.launchingPractice = false;
+    });
+  }
+
+  private openSavedPractice(sessionId: string): void {
+    if (this.launchingPractice) {
+      return;
+    }
+    if (!this.repo.hasSavedPractice(sessionId)) {
+      this.getUIContext().getPromptAction().showToast({ message: '这场练习已更新，请重新选择。' });
+      this.bump();
+      return;
+    }
+    if (this.repo.resumeSavedPractice(sessionId)) {
+      this.launchingPractice = true;
+      this.bump();
+      router.pushUrl({ url: 'pages/PracticePage' }).catch((): void => {
+        this.launchingPractice = false;
+      });
+      return;
+    }
+    this.getUIContext().getPromptAction().showToast({ message: '无法恢复这场练习，当前进度已保留。' });
+    this.bump();
+  }
+
+  private savedPracticeTitle(saved: Record<string, Object>): string {
+    const label = saved['sourceLabel'];
+    return typeof label === 'string' && (label as string).trim().length > 0 ? (label as string).trim() : '练习';
+  }
+
+  private savedPracticeProgress(saved: Record<string, Object>): string {
+    const questions = Array.isArray(saved['questions']) ? (saved['questions'] as Object[]).length : 0;
+    const index = typeof saved['index'] === 'number' ? Math.max(0, Math.floor(saved['index'] as number)) : 0;
+    return `${index + 1}/${questions}`;
+  }
+
+  private savedPracticeTime(saved: Record<string, Object>): string {
+    const ts = snapshotLastActiveAt(saved);
+    return ts > 0 ? formatShortTimestamp(ts) : '';
   }
 
   private pickRandom(pool: PracticeQuestionSource[], types: string[], count: number): PracticeQuestionSource[] {
@@ -344,6 +378,7 @@ struct Index {
   }
 
   onPageShow(): void {
+    this.launchingPractice = false;
     this.cloudTick++;
     if (this.repo.openPracticeTab) {
       this.repo.openPracticeTab = false;
@@ -452,10 +487,14 @@ struct Index {
   private conflictName(): string {
     const c = this.cloud.journal().conflicts[0];
     if (!c) { return ''; }
-    if (c.Key.startsWith('note:')) {
+    if (c.Key.startsWith('note:') || c.Key.startsWith('wrong:')) {
       const ids = c.Key.split(':');
       const bank = this.repo.banks.find((b: QuizBank): boolean => b.id === decodeURIComponent(ids[1]));
       const q = bank?.questions.find((item: Question): boolean => item.id === decodeURIComponent(ids[2]));
+      if (c.Key.startsWith('wrong:')) {
+        return '错题「' + (bank?.name ?? '原题库') + '」' + (q?.question.slice(0, 32) ?? '') +
+          (c.Value === null ? '（云端已移除）' : '（两端记录不同）');
+      }
       return '待做笔记「' + (bank?.name ?? '原题库') + '」' + (q?.question.slice(0, 32) ?? '') +
         (c.Value === null ? '（云端已移出）' : '（本机已移出）');
     }
@@ -539,18 +578,20 @@ struct Index {
     }.width(102)
   }
 
-  private otherPractice(): number {
+  private otherPracticeId(): string {
+    const activeId = this.repo.practice.questions.length > 0 ? this.repo.practice.sessionId : '';
     for (const id of this.cloud.journal().remote) {
-      const i = this.repo.savedPractices.findIndex((s: Record<string, Object>): boolean => s['sessionId'] === id);
-      if (i >= 0) { return i; }
+      if (id === activeId) { continue; }
+      const found = this.repo.savedPractices.some((s: Record<string, Object>): boolean => snapshotSessionId(s) === id);
+      if (found) { return id; }
     }
-    return -1;
+    return '';
   }
 
   private remoteLabel(): string {
-    const item = this.repo.savedPractices[this.otherPractice()];
-    return item ? '继续其他设备的练习（' + (Number(item['index']) + 1) + '/' +
-      (item['questions'] as Object[]).length + '）' : '';
+    const sid = this.otherPracticeId();
+    const item = this.repo.savedPractices.find((s: Record<string, Object>): boolean => snapshotSessionId(s) === sid);
+    return item ? '继续其他设备的练习（' + this.savedPracticeProgress(item) + '）' : '';
   }
 
   @Builder
@@ -608,13 +649,10 @@ struct Index {
     .width('100%')
 
     this.resumePracticeButton('继续训练')
-    if (this.tick >= 0 && this.otherPractice() >= 0) {
+    if (this.tick >= 0 && this.otherPracticeId().length > 0) {
       Row() {
         PillButton({ label: this.remoteLabel(), primary: false, grow: true, onTap: (): void => {
-          if (this.repo.switchSavedPractice(this.otherPractice())) {
-            this.getUIContext().getRouter().pushUrl({ url: 'pages/PracticePage' });
-          }
-          this.bump();
+          this.openSavedPractice(this.otherPracticeId());
         } })
       }.width('100%')
     }
@@ -744,17 +782,65 @@ struct Index {
     this.resumePracticeButton('继续练习')
     if (this.repo.savedPractices.length > 0) {
       Column({ space: 8 }) {
-        Text('暂存练习').fontSize(15).fontWeight(FontWeight.Medium)
-        ForEach(this.repo.savedPractices, (saved: Record<string, Object>, index: number) => {
-          Row() {
-            PillButton({ label: `${saved['sourceLabel'] ?? '练习'}（第 ${Number(saved['index']) + 1} 题）`,
-              grow: true, onTap: (): void => {
-                if (this.repo.switchSavedPractice(index)) { router.pushUrl({ url: 'pages/PracticePage' }); }
-                this.bump();
-              } })
-          }.width('100%')
-        })
-      }.width('100%').alignItems(HorizontalAlign.Start)
+        Row() {
+          Text('暂存练习')
+            .fontSize(14)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(this.themeColors().TEXT)
+          Blank()
+          Text(`${this.repo.savedPractices.length}/${MAX_SAVED_PRACTICES}`)
+            .fontSize(12)
+            .fontColor(this.themeColors().TEXT_SUB)
+        }
+        .width('100%')
+        Column() {
+          ForEach(this.repo.savedPractices, (saved: Record<string, Object>, index: number) => {
+            Column() {
+              if (index > 0) {
+                Divider()
+                  .color(this.themeColors().BORDER)
+                  .margin({ left: 14, right: 14 })
+              }
+              Column({ space: 4 }) {
+                Row({ space: 8 }) {
+                  Text(this.savedPracticeTitle(saved))
+                    .fontSize(15)
+                    .fontWeight(FontWeight.Medium)
+                    .fontColor(this.themeColors().TEXT)
+                    .maxLines(1)
+                    .textOverflow({ overflow: TextOverflow.Ellipsis })
+                    .layoutWeight(1)
+                  Text(this.savedPracticeProgress(saved))
+                    .fontSize(14)
+                    .fontColor(this.themeColors().TEXT_SUB)
+                  Text('›')
+                    .fontSize(16)
+                    .fontColor(this.themeColors().TEXT_TERTIARY)
+                }
+                .width('100%')
+                .alignItems(VerticalAlign.Center)
+                if (this.savedPracticeTime(saved).length > 0) {
+                  Text(this.savedPracticeTime(saved))
+                    .fontSize(12)
+                    .fontColor(this.themeColors().TEXT_SUB)
+                }
+              }
+              .width('100%')
+              .padding({ left: 14, right: 14, top: 12, bottom: 12 })
+              .alignItems(HorizontalAlign.Start)
+              .onClick((): void => {
+                this.openSavedPractice(snapshotSessionId(saved));
+              })
+            }
+            .width('100%')
+          }, (saved: Record<string, Object>): string => snapshotSessionId(saved))
+        }
+        .width('100%')
+        .backgroundColor(this.themeColors().CARD)
+        .borderRadius(14)
+      }
+      .width('100%')
+      .alignItems(HorizontalAlign.Start)
     }
   }
 

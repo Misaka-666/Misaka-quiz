@@ -1,3 +1,4 @@
+import { diagnostics } from './Diagnostics';
 import { connection } from '@kit.NetworkKit';
 import { fileIo } from '@kit.CoreFileKit';
 import { CloudQueue, CloudIO, resumeAccount } from './CloudQueue';
@@ -20,6 +21,7 @@ export class CloudSync {
   private dirtyDraft: boolean = false;
   saveLocal: () => boolean = (): boolean => false;
   saveState: (state: Doc, apply: boolean) => boolean = (_s: Doc, _a: boolean): boolean => false;
+  protectActive: () => boolean = (): boolean => false;
   notify: (refresh: boolean, toast: string) => void = (_r: boolean, _t: string): void => {};
   private expired: boolean = false;
   busy: boolean = false;
@@ -33,7 +35,17 @@ export class CloudSync {
     const j = this.journal();
     return !this.expired && !!j.userId && !!j.device;
   }
-  pending(): number { return this.journal().pending.length + this.journal().sending.length; }
+  pending(): number {
+    const j = this.journal();
+    return j.pending.length + j.sending.length + (j.flightIsCleanup && j.flight !== null ? 1 : 0);
+  }
+  isParked(sessionId: string, revision: string): boolean {
+    if (!sessionId || !this.queue) { return false; }
+    return (this.journal().parked ?? []).includes(sessionId + '/' + revision);
+  }
+  stageEvictCandidates(candidates: Doc[]): void {
+    this.queue?.stageEvictCandidates(candidates);
+  }
 
   private reset(remove: boolean): void {
     this.epoch++;
@@ -78,7 +90,8 @@ export class CloudSync {
       },
       flush: (): boolean => !this.failedSave && (!this.dirtyDraft || this.saveLocal()),
       push: (batch: Batch): Promise<number> => transport.push(batch),
-      pull: (cursor: number): Promise<Page> => transport.pull(cursor)
+      pull: (cursor: number): Promise<Page> => transport.pull(cursor),
+      protectActive: (): boolean => this.protectActive()
     };
     this.transport = transport;
     this.queue = new CloudQueue(state, j, io, initial);
@@ -126,8 +139,10 @@ export class CloudSync {
       if (!state) { throw new Error('无法读取存档'); }
       const old = this.queue?.journal ?? null;
       const j = resumeAccount(old, login, legacyOwner);
-      if (!old?.userId && !FileStore.writeTextAtomic(this.dir, 'misaka/pre-cloud.json', JSON.stringify(state))) {
-        throw new Error('无法保存合并前备份');
+      if (!old?.userId) {
+        const saved = FileStore.writeTextAtomic(this.dir, 'misaka/pre-cloud.json', JSON.stringify(state));
+        diagnostics.record('合并前备份', saved ? '完成' : '写入失败');
+        if (!saved) { throw new Error('无法保存合并前备份'); }
       }
       this.reset(true);
       try {
@@ -225,9 +240,12 @@ export class CloudSync {
     clearTimeout(this.retry);
     this.busy = true;
     this.failure = '';
+    const op = diagnostics.begin(manual ? '手动同步' : '自动同步', this.pending());
+    q.trace = op;
     this.message = '正在保存';
     this.notify(false, '');
     if ((manual || this.failedSave) && !this.saveLocal()) {
+      diagnostics.end(op, '写入失败');
       this.busy = false;
       this.failure = '本机保存失败';
       this.manual = false;
@@ -236,18 +254,21 @@ export class CloudSync {
     }
     const epoch = this.epoch;
     this.task = q.run().then((changed: boolean): void => {
-      if (epoch !== this.epoch) { return; }
+      if (epoch !== this.epoch) { diagnostics.end(op, '取消'); return; }
+      diagnostics.end(op, changed ? '完成' : '无需更新', this.pending());
       this.wait = 2000;
       this.failure = '';
       this.message = changed ? '同步完成' : '已是最新';
       if (this.pending() === 0 && this.manual) { this.success++; }
     }).catch((err: Error): void => {
-      if (epoch !== this.epoch) { return; }
+      if (epoch !== this.epoch) { diagnostics.end(op, '取消'); return; }
+      diagnostics.end(op, err instanceof CloudAuthError ? '登录失效' : '失败', this.pending());
       this.failure = /[\u4e00-\u9fff]/.test(err.message) ? err.message : '同步数据异常';
       if (err instanceof CloudAuthError) {
         this.transport?.stop(true);
         try { this.pause(); } catch (_) { this.failure = '登录已失效，本机保存失败'; }
       } else if (!q.journal.conflicts.length) {
+        diagnostics.record('等待重试', '等待', this.wait, 0, op);
         this.schedule(this.wait);
         this.wait = Math.min(60000, this.wait * 2);
       }

@@ -15,6 +15,7 @@
     "pages/RecordDetailPage",
     "pages/QuestionSearchPage",
     "pages/DataManagerPage",
+    "pages/StorageDetailPage",
     "pages/AppearancePage",
     "pages/AiSettingsPage",
     "pages/AiUsagePage",

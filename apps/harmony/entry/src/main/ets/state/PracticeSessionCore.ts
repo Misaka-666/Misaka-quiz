@@ -1,4 +1,5 @@
 import { newPracticeId } from './PracticeData';
+import { snapshotLastActiveAt } from './PracticeRetention';
 /**
  * 练习会话状态机 — 1:1 移植自 Android QuizRepository 的练习段
  * （startPracticeSession / startSequentialPracticeSession / submit* / batch / slash /
@@ -8,11 +9,11 @@ import { newPracticeId } from './PracticeData';
 import {
   Question, QuestionType, QuizBank, StudyQuestionResult, StudyRecord,
   WrongQuestionEntry, SlashedQuestionEntry, FavoriteQuestionEntry,
-  questionToJson, parseQuestion, studyRecordToJson, parseStudyRecord,
+  questionToJson, parseQuestion, studyRecordToJson, parseStudyRecord, wrongEntryToJson, parseWrongEntry,
   DEFAULT_BANK_GROUP_NAME, normalizeBankGroupName
 } from '../domain/Models';
 import { hasStructuredAnswers, padUserAnswers, expectedAnswerText, isUserAnswerComplete, sanitizeQuestion } from '../importer/model/MultiBlankSupport';
-import { QuestionCheckResult, evaluateQuestion, resultToStudyQuestionResult } from './AnswerJudge';
+import { QuestionCheckResult, evaluateQuestion, isAutoScoredQuestionType, resultToStudyQuestionResult } from './AnswerJudge';
 import { applyWrongAnswer, applyWrongRight, questionKeyOf } from './WrongBookOps';
 
 export const PRACTICE_MODE_INSTANT = 'instant_feedback';
@@ -43,6 +44,52 @@ export class PracticeQuestionSource {
   }
 }
 
+// 只随练习单题快照保存，不写入结算记录。空数组表示正在修改且已清空答案。
+class PracticeAnswerEdit {
+  before: WrongQuestionEntry | null;
+  submittedAt: number;
+  draft: string[] | null = null;
+
+  constructor(before: WrongQuestionEntry | null, submittedAt: number) {
+    this.before = before;
+    this.submittedAt = submittedAt;
+  }
+
+  snapshot(): Record<string, Object> {
+    const data: Record<string, Object> = {
+      'before': this.before === null ? false : wrongEntryToJson(this.before),
+      'submittedAt': this.submittedAt
+    };
+    if (this.draft !== null) { data['draft'] = this.draft.slice(); }
+    return data;
+  }
+
+  static restore(raw: Object, result: StudyQuestionResult): PracticeAnswerEdit | null {
+    try {
+      const data = snapshotRecord(raw);
+      let before: WrongQuestionEntry | null = null;
+      if (data['before'] !== false) {
+        const row = snapshotRecord(data['before']);
+        before = parseWrongEntry(row);
+        if (before === null || before.bankId !== result.sourceBankId || before.question.id !== result.question.id) {
+          return null;
+        }
+        // 旧错题解析器会补默认值，这里缺少统计字段时不能据此回滚。
+        const normalized = wrongEntryToJson(before);
+        for (const field of Object.keys(normalized)) {
+          if (field !== 'question' && JSON.stringify(row[field]) !== JSON.stringify(normalized[field])) { return null; }
+        }
+      }
+      const edit = new PracticeAnswerEdit(before, snapshotNumber(data, 'submittedAt'));
+      if (data['draft'] !== undefined) { edit.draft = snapshotStrings(data['draft']); }
+      return edit;
+    } catch (_err) {
+      // 可选的改答数据损坏时仍保留原成绩，但不能撤销。
+      return null;
+    }
+  }
+}
+
 /** 仓库侧宿主钩子；默认实现全部无操作，测试按需覆盖 */
 export class PracticeHost {
   banks: () => QuizBank[] = (): QuizBank[] => [];
@@ -58,7 +105,7 @@ export class PracticeHost {
   now: () => number = (): number => Date.now();
   checkpoint: (draft?: boolean) => void = (): void => {};
   moved: () => void = (): void => this.checkpoint();
-  persist: () => void = (): void => {};
+  persist: (event?: string) => void = (): void => {};
 }
 
 function shuffled<T>(items: T[]): T[] {
@@ -104,19 +151,68 @@ export class PracticeSessionCore {
   transferred: boolean = false;
   reciteMode: boolean | null = null;
   shuffleEnabled: boolean | null = null;
+  lastActiveAt: number = 0;
+  isCurrent: boolean = true;
+  private minActiveAt: number = 0;
+  private transactionDepth: number = 0;
   private host: PracticeHost;
+
+  beginTransaction(): void {
+    this.transactionDepth += 1;
+  }
+
+  endTransaction(): void {
+    if (this.transactionDepth > 0) {
+      this.transactionDepth -= 1;
+    }
+  }
+
+  observeActiveAt(timestamp: number): void {
+    if (typeof timestamp === 'number' && Number.isFinite(timestamp) && timestamp > this.minActiveAt) {
+      this.minActiveAt = Math.floor(timestamp);
+    }
+  }
+
+  resetObservedActiveAt(): void {
+    this.minActiveAt = 0;
+  }
+
+  private touchActiveAt(): number {
+    const now = this.host.now();
+    const next = Math.max(now, this.lastActiveAt + 1, this.minActiveAt + 1);
+    this.lastActiveAt = next;
+    if (next > this.minActiveAt) {
+      this.minActiveAt = next;
+    }
+    return next;
+  }
+
+  markResumed(): void {
+    this.isCurrent = true;
+    this.touchActiveAt();
+    this.revision = newPracticeId();
+  }
 
   private checkpoint(draft: boolean = false): void {
     this.revision = newPracticeId();
+    if (this.transactionDepth > 0) {
+      return;
+    }
     this.host.checkpoint(draft);
   }
   private moved(): void {
     this.revision = newPracticeId();
+    if (this.transactionDepth > 0) {
+      return;
+    }
     this.host.moved();
   }
-  private persist(): void {
+  private persist(event: string = ''): void {
     this.revision = newPracticeId();
-    this.host.persist();
+    if (this.transactionDepth > 0) {
+      return;
+    }
+    this.host.persist(event);
   }
   questions: Question[] = [];
   private questionSessionKeys: string[] = [];
@@ -130,6 +226,7 @@ export class PracticeSessionCore {
   batchGroupStartIndex = 0;
   sessionResults: Map<string, boolean> = new Map<string, boolean>();
   answerResults: Map<string, StudyQuestionResult> = new Map<string, StudyQuestionResult>();
+  private answerEdits: Map<string, PracticeAnswerEdit> = new Map<string, PracticeAnswerEdit>();
   draftAnswers: Map<string, string[]> = new Map<string, string[]>();
   private questionBankIds: Map<string, string> = new Map<string, string>();
   optionShuffleSeed = 0;
@@ -153,6 +250,12 @@ export class PracticeSessionCore {
       resultKeys.push(key);
       record.questionResults.push(this.answerResults.get(key) as StudyQuestionResult);
     }
+    const results = studyRecordToJson(record);
+    const rows = results['questionResults'] as Record<string, Object>[];
+    for (let i = 0; i < resultKeys.length; i++) {
+      const edit = this.answerEdits.get(resultKeys[i]);
+      if (edit !== undefined) { rows[i]['practiceEdit'] = edit.snapshot(); }
+    }
     const drafts: Record<string, Object> = {};
     const banks: Record<string, Object> = {};
     for (const key of this.questionSessionKeys) {
@@ -164,9 +267,10 @@ export class PracticeSessionCore {
     return {
       'sessionId': this.sessionId, 'revision': this.revision, 'transferred': this.transferred,
       'reciteMode': this.reciteMode, 'shuffleEnabled': this.shuffleEnabled,
+      'lastActiveAt': this.lastActiveAt, 'isCurrent': this.isCurrent,
       'version': 1, 'questions': this.questions.map((q): Object => questionToJson(q)),
       'keys': this.questionSessionKeys.slice(), 'banks': banks, 'drafts': drafts,
-      'results': studyRecordToJson(record), 'resultKeys': resultKeys,
+      'results': results, 'resultKeys': resultKeys,
       'index': this.index, 'mode': this.mode, 'batchSubmitted': this.batchSubmitted,
       'batchGroupSize': this.batchGroupSize, 'batchGroupStartIndex': this.batchGroupStartIndex,
       'optionShuffleSeed': this.optionShuffleSeed, 'startedAt': this.startedAt ?? 0,
@@ -202,7 +306,8 @@ export class PracticeSessionCore {
       const banks = snapshotRecord(raw['banks']);
       const drafts = snapshotRecord(raw['drafts']);
       const resultKeys = snapshotStrings(raw['resultKeys']);
-      const record = parseStudyRecord(snapshotRecord(raw['results']));
+      const results = snapshotRecord(raw['results']);
+      const record = parseStudyRecord(results);
       if (record === null || record.questionResults.length !== resultKeys.length ||
         new Set(resultKeys).size !== resultKeys.length || resultKeys.some((key): boolean => !keys.includes(key))) { return false; }
       const bankMap = new Map<string, string>();
@@ -215,6 +320,8 @@ export class PracticeSessionCore {
         if (drafts[key] !== undefined) { draftMap.set(key, snapshotStrings(drafts[key])); }
       }
       const seed = snapshotNumber(raw, 'optionShuffleSeed');
+      const restoredLastActiveAt = snapshotLastActiveAt(raw);
+      const restoredIsCurrent = raw['isCurrent'] === false ? false : true;
       const started = this.host.now() - Math.max(0, snapshotNumber(raw, 'elapsedMs'));
       const seqStart = snapshotNumber(raw, 'sequentialStartIndex');
       const seqNext = snapshotNumber(raw, 'sequentialNextIndex');
@@ -223,13 +330,22 @@ export class PracticeSessionCore {
       this.transferred = raw['transferred'] === true;
       this.reciteMode = typeof raw['reciteMode'] === 'boolean' ? raw['reciteMode'] as boolean : null;
       this.shuffleEnabled = typeof raw['shuffleEnabled'] === 'boolean' ? raw['shuffleEnabled'] as boolean : null;
+      this.lastActiveAt = restoredLastActiveAt;
+      this.isCurrent = restoredIsCurrent;
+      this.observeActiveAt(restoredLastActiveAt);
       this.questions = questions;
       this.questionSessionKeys = keys;
       this.questionBankIds = bankMap;
       this.draftAnswers = draftMap;
       this.answerResults.clear();
+      this.answerEdits.clear();
       this.sessionResults.clear();
+      const rows = results['questionResults'] as Record<string, Object>[];
       for (let i = 0; i < resultKeys.length; i++) {
+        if (raw['mode'] === PRACTICE_MODE_INSTANT && rows[i]['practiceEdit'] !== undefined) {
+          const edit = PracticeAnswerEdit.restore(rows[i]['practiceEdit'], record.questionResults[i]);
+          if (edit !== null) { this.answerEdits.set(resultKeys[i], edit); }
+        }
         this.answerResults.set(resultKeys[i], record.questionResults[i]);
         this.sessionResults.set(resultKeys[i], record.questionResults[i].correct);
       }
@@ -301,6 +417,7 @@ export class PracticeSessionCore {
     this.batchGroupStartIndex = 0;
     this.sessionResults.clear();
     this.answerResults.clear();
+    this.answerEdits.clear();
     this.draftAnswers.clear();
     this.questionBankIds.clear();
     this.optionShuffleSeed = this.host.now();
@@ -315,6 +432,8 @@ export class PracticeSessionCore {
     // Android practiceSourceLabel：特殊会话（错题本/今日复习/收藏夹）决定记录 source，其余为范围名
     this.sourceLabel = this.sessionScopeName !== null ? this.sessionScopeName : '当前题库';
     this.startedAt = this.host.now();
+    this.isCurrent = true;
+    this.touchActiveAt();
     this.sequentialBankId = null;
     this.sequentialStartIndex = null;
     this.sequentialNextIndexAfterComplete = null;
@@ -419,9 +538,13 @@ export class PracticeSessionCore {
     if (this.questions.length === 0) {
       return;
     }
+    const prev = this.index;
     const maxIndex = this.mode === PRACTICE_MODE_BATCH ? this.batchEndIndex() : this.questions.length - 1;
     this.index = Math.min(this.index + 1, maxIndex);
     this.restoreSelectionForCurrent();
+    if (this.index !== prev) {
+      this.touchActiveAt();
+    }
     this.moved();
   }
 
@@ -429,9 +552,13 @@ export class PracticeSessionCore {
     if (this.questions.length === 0) {
       return;
     }
+    const prev = this.index;
     const minIndex = this.mode === PRACTICE_MODE_BATCH ? this.batchStartIndex() : 0;
     this.index = Math.max(this.index - 1, minIndex);
     this.restoreSelectionForCurrent();
+    if (this.index !== prev) {
+      this.touchActiveAt();
+    }
     this.moved();
   }
 
@@ -439,10 +566,14 @@ export class PracticeSessionCore {
     if (this.questions.length === 0) {
       return;
     }
+    const prev = this.index;
     const minIndex = this.mode === PRACTICE_MODE_BATCH ? this.batchStartIndex() : 0;
     const maxIndex = this.mode === PRACTICE_MODE_BATCH ? this.batchEndIndex() : this.questions.length - 1;
     this.index = coerceIn(index, minIndex, maxIndex);
     this.restoreSelectionForCurrent();
+    if (this.index !== prev) {
+      this.touchActiveAt();
+    }
     this.moved();
   }
 
@@ -491,9 +622,13 @@ export class PracticeSessionCore {
         }
       }
     }
+    const changed = !sameStringArray(this.selectedAnswer, normalizedAnswer);
     this.selectedAnswer = normalizedAnswer;
-    if (!this.answerResults.has(this.currentSessionKey() ?? '')) {
-      const sessionKey = this.currentSessionKey();
+    const sessionKey = this.currentSessionKey();
+    const edit = this.answerEdits.get(sessionKey ?? '');
+    if (edit !== undefined && edit.draft !== null) {
+      edit.draft = normalizedAnswer.slice();
+    } else if (!this.answerResults.has(sessionKey ?? '')) {
       if (question !== null && sessionKey !== null) {
         if (!normalizedAnswer.some((value): boolean => value.trim().length > 0)) {
           this.draftAnswers.delete(sessionKey);
@@ -501,6 +636,9 @@ export class PracticeSessionCore {
           this.draftAnswers.set(sessionKey, normalizedAnswer);
         }
       }
+    }
+    if (changed) {
+      this.touchActiveAt();
     }
     this.checkpoint(true);
   }
@@ -521,12 +659,99 @@ export class PracticeSessionCore {
     return '练习';
   }
 
-  private applyResultEffects(bank: QuizBank | null, question: Question, result: QuestionCheckResult, now: number): void {
+  private applyResultEffects(bank: QuizBank | null, question: Question, result: QuestionCheckResult, now: number,
+    book: WrongQuestionEntry[] = this.host.wrongBook()): void {
     if (result.autoScored && result.correct) {
-      applyWrongRight(this.host.wrongBook(), bank, question, now);
+      applyWrongRight(book, bank, question, now);
     } else if (result.autoScored) {
-      applyWrongAnswer(this.host.wrongBook(), bank, question, result.userAnswer, this.currentWrongSource(), now);
+      applyWrongAnswer(book, bank, question, result.userAnswer, this.currentWrongSource(), now);
     }
+  }
+
+  isEditingAnswer(): boolean {
+    const edit = this.answerEdits.get(this.currentSessionKey() ?? '');
+    return edit !== undefined && edit.draft !== null;
+  }
+
+  private wrongIndex(bank: QuizBank, question: Question): number {
+    return this.host.wrongBook().findIndex((entry: WrongQuestionEntry): boolean =>
+      entry.bankId === bank.id && entry.question.id === question.id);
+  }
+
+  // 在单题副本上重放判题，既能核对上次结果，也能从首次提交前的状态重算。
+  private replayWrong(edit: PracticeAnswerEdit, bank: QuizBank, result: QuestionCheckResult,
+    now: number): WrongQuestionEntry | null {
+    const book: WrongQuestionEntry[] = edit.before === null ? [] : [edit.before];
+    this.applyResultEffects(bank, result.question, result, now, book);
+    return book[0] ?? null;
+  }
+
+  answerEditError(): string {
+    const key = this.currentSessionKey() ?? '';
+    const edit = this.answerEdits.get(key);
+    const saved = this.answerResults.get(key);
+    const bank = this.currentSourceBank();
+    const question = this.currentQuestion();
+    if (this.mode !== PRACTICE_MODE_INSTANT || this.reciteMode === true || saved === undefined ||
+      edit === undefined || bank === null || question === null || saved.sourceBankId !== bank.id ||
+      saved.question.id !== question.id || saved.autoScored !== isAutoScoredQuestionType(question.type)) {
+      return '旧版练习缺少判题记录，无法修改答案';
+    }
+    if (!saved.autoScored) { return ''; }
+    const previous = new QuestionCheckResult(question, saved.userAnswer, saved.correct, saved.answerText, true);
+    const expected = this.replayWrong(edit, bank, previous, edit.submittedAt);
+    const actual = this.host.wrongBook()[this.wrongIndex(bank, question)] ?? null;
+    if (expected === null ? actual !== null : actual === null ||
+      JSON.stringify(wrongEntryToJson(expected)) !== JSON.stringify(wrongEntryToJson(actual))) {
+      return '该题的错题记录已更新，无法修改答案';
+    }
+    return '';
+  }
+
+  beginAnswerEdit(): string {
+    const error = this.answerEditError();
+    if (error.length > 0) { return error; }
+    const edit = this.answerEdits.get(this.currentSessionKey() ?? '');
+    if (edit !== undefined && edit.draft === null && this.lastResult !== null) {
+      edit.draft = this.lastResult.userAnswer.slice();
+      this.restoreSelectionForCurrent();
+      this.touchActiveAt();
+      this.persist('修改答案');
+    }
+    return '';
+  }
+
+  cancelAnswerEdit(): void {
+    const edit = this.answerEdits.get(this.currentSessionKey() ?? '');
+    if (edit === undefined || edit.draft === null) { return; }
+    edit.draft = null;
+    this.restoreSelectionForCurrent();
+    this.touchActiveAt();
+    this.persist('取消修改');
+  }
+
+  private scoreInstant(key: string, bank: QuizBank | null, result: QuestionCheckResult, now: number): void {
+    if (bank === null) { return; }
+    const book = this.host.wrongBook();
+    const index = result.autoScored ? this.wrongIndex(bank, result.question) : -1;
+    let edit = this.answerEdits.get(key);
+    if (edit === undefined) {
+      const before = index < 0 ? null : parseWrongEntry(wrongEntryToJson(book[index]));
+      edit = new PracticeAnswerEdit(before, now);
+      this.answerEdits.set(key, edit);
+    }
+    if (result.autoScored) {
+      const next = this.replayWrong(edit, bank, result, now);
+      if (next === null) {
+        if (index >= 0) { book.splice(index, 1); }
+      } else if (index < 0) {
+        book.unshift(next);
+      } else {
+        book[index] = next;
+      }
+    }
+    edit.submittedAt = now;
+    edit.draft = null;
   }
 
   submitQuestion(): QuestionCheckResult | null {
@@ -538,7 +763,8 @@ export class PracticeSessionCore {
       return null;
     }
     const sessionKey = this.currentSessionKey();
-    if (sessionKey === null) {
+    if (sessionKey === null || (this.answerResults.has(sessionKey) &&
+      (!this.isEditingAnswer() || this.answerEditError().length > 0))) {
       return null;
     }
     const now = this.host.now();
@@ -548,8 +774,14 @@ export class PracticeSessionCore {
     this.sessionResults.set(sessionKey, result.correct);
     this.answerResults.set(sessionKey,
       resultToStudyQuestionResult(result, bank !== null ? bank.id : null, bank !== null ? bank.name : null));
-    this.applyResultEffects(bank, question, result, now);
-    this.persist();
+    if (this.mode === PRACTICE_MODE_INSTANT) {
+      this.scoreInstant(sessionKey, bank, result, now);
+      this.draftAnswers.delete(sessionKey);
+    } else {
+      this.applyResultEffects(bank, question, result, now);
+    }
+    this.touchActiveAt();
+    this.persist('提交答案');
     return result;
   }
 
@@ -578,8 +810,9 @@ export class PracticeSessionCore {
     this.batchSubmitted = true;
     this.index = this.batchStartIndex();
     this.restoreSelectionForCurrent();
+    this.touchActiveAt();
     this.checkpoint();
-    this.persist();
+    this.persist('批量提交');
     return true;
   }
 
@@ -678,7 +911,8 @@ export class PracticeSessionCore {
       this.sessionResults.set(sessionKey, result.correct);
       this.answerResults.set(sessionKey,
         resultToStudyQuestionResult(result, bank !== null ? bank.id : null, bank !== null ? bank.name : null));
-      this.applyResultEffects(bank, question, result, now);
+      this.scoreInstant(sessionKey, bank, result, now);
+      this.draftAnswers.delete(sessionKey);
     }
     this.restoreSelectionForCurrent();
     this.checkpoint();
@@ -741,6 +975,7 @@ export class PracticeSessionCore {
     this.lastResult = null;
     this.batchSubmitted = false;
     this.restoreSelectionForCurrent();
+    this.touchActiveAt();
     this.checkpoint();
     return true;
   }
@@ -792,6 +1027,7 @@ export class PracticeSessionCore {
     if (currentSessionKey !== null) {
       this.sessionResults.delete(currentSessionKey);
       this.answerResults.delete(currentSessionKey);
+      this.answerEdits.delete(currentSessionKey);
       this.draftAnswers.delete(currentSessionKey);
       this.questionBankIds.delete(currentSessionKey);
     }
@@ -813,6 +1049,7 @@ export class PracticeSessionCore {
         }
       }
       this.restoreSelectionForCurrent();
+      this.touchActiveAt();
       this.checkpoint();
     }
     this.persist();
@@ -913,12 +1150,14 @@ export class PracticeSessionCore {
     if (currentSessionKey !== null) {
       this.sessionResults.delete(currentSessionKey);
       this.answerResults.delete(currentSessionKey);
+      this.answerEdits.delete(currentSessionKey);
       this.draftAnswers.delete(currentSessionKey);
     }
     if (this.lastResult !== null && this.lastResult.question.id === current.id) {
       this.lastResult = null;
     }
     this.selectedAnswer = [];
+    this.touchActiveAt();
     this.persist();
     return true;
   }
@@ -928,13 +1167,13 @@ export class PracticeSessionCore {
   completeSession(): void {
     this.finishSessionIfNeeded(true);
     this.resetState();
-    this.persist();
+    this.persist('练习结算');
   }
 
   endSession(): void {
     this.finishSessionIfNeeded(false);
     this.resetState();
-    this.persist();
+    this.persist('练习结算');
   }
 
   canSaveSequentialProgressOnExit(reciteEnabled: boolean): boolean {
@@ -945,7 +1184,7 @@ export class PracticeSessionCore {
     this.saveSequentialProgressForExit(reciteEnabled);
     this.finishSessionIfNeeded(false);
     this.resetState();
-    this.persist();
+    this.persist('练习结算');
   }
 
   private saveSequentialProgressForExit(reciteEnabled: boolean): boolean {
@@ -1055,11 +1294,14 @@ export class PracticeSessionCore {
     this.batchGroupStartIndex = 0;
     this.sessionResults.clear();
     this.answerResults.clear();
+    this.answerEdits.clear();
     this.draftAnswers.clear();
     this.questionBankIds.clear();
     this.questionSessionKeys = [];
     this.optionShuffleSeed = this.host.now();
     this.startedAt = null;
+    this.lastActiveAt = 0;
+    this.isCurrent = true;
     this.sessionScopeType = null;
     this.sessionScopeName = null;
     this.sequentialBankId = null;
@@ -1079,6 +1321,12 @@ export class PracticeSessionCore {
     if (this.mode === PRACTICE_MODE_BATCH && !this.batchSubmitted) {
       const draft = sessionKey !== null ? this.draftAnswers.get(sessionKey) : undefined;
       this.selectedAnswer = draft !== undefined ? draft : [];
+      this.lastResult = null;
+      return;
+    }
+    const edit = this.answerEdits.get(sessionKey ?? '');
+    if (edit !== undefined && edit.draft !== null) {
+      this.selectedAnswer = edit.draft.slice();
       this.lastResult = null;
       return;
     }
@@ -1151,6 +1399,18 @@ function snapshotNumber(raw: Record<string, Object>, key: string): number {
   const value = raw[key];
   if (typeof value !== 'number' || !Number.isSafeInteger(value)) { throw new Error('Invalid practice number'); }
   return value;
+}
+
+function sameStringArray(a: string[], b: string[]): boolean {
+  if (a.length !== b.length) {
+    return false;
+  }
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) {
+      return false;
+    }
+  }
+  return true;
 }
 
 function snapshotOptionalString(value: Object | undefined): string | null {

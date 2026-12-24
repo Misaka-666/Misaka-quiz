@@ -1,3 +1,6 @@
+import { LogFiles } from '../state/LogFiles';
+import { APP_VERSION_LABEL } from '../pages/common/QuizWidgets';
+import { diagnostics } from '../state/Diagnostics';
 /*
  * Copyright (c) 2026 Huawei Device Co., Ltd.
  * Licensed under the Apache License, Version 2.0 (the "License");
@@ -36,8 +39,9 @@ export default class EntryAbility extends UIAbility {
     try {
       this.context.getApplicationContext().setColorMode(ConfigurationConstant.ColorMode.COLOR_MODE_NOT_SET);
     } catch (err) {
-      hilog.error(DOMAIN, 'testTag', 'Failed to set colorMode. Cause: %{public}s', JSON.stringify(err));
+      hilog.error(DOMAIN, 'testTag', 'Failed to set colorMode');
     }
+    diagnostics.init(new LogFiles(this.context.filesDir), APP_VERSION_LABEL);
     QuizRepository.getInstance().init(this.context);
     setSharePageReadyListener((context: UIContext): void => {
       this.shareContext = context;
@@ -114,8 +118,9 @@ export default class EntryAbility extends UIAbility {
     // 保证首帧即为已存色模式（不闪浅色），开屏浮层决策也读到真实设置
     const loadMainPage = (): void => {
       windowStage.loadContent('pages/Index', (err) => {
+        diagnostics.record('首页加载', err.code ? '失败' : '完成');
         if (err.code) {
-          hilog.error(DOMAIN, 'testTag', 'Failed to load the content. Cause: %{public}s', JSON.stringify(err));
+          hilog.error(DOMAIN, 'testTag', 'Failed to load the content');
           return;
         }
         void applyAppWindowColors(this.context, QuizRepository.getInstance().settings.themeMode);
@@ -138,6 +143,7 @@ export default class EntryAbility extends UIAbility {
   }
 
   onForeground(): void {
+    diagnostics.record('进入前台');
     QuizRepository.getInstance().cloud.sync(false);
     // Ability has brought to foreground
     hilog.info(DOMAIN, 'testTag', '%{public}s', 'Ability onForeground');
@@ -146,6 +152,7 @@ export default class EntryAbility extends UIAbility {
   onBackground(): void {
     const repo = QuizRepository.getInstance();
     if (repo.persist() && repo.cloud.pending() > 0) { repo.cloud.sync(false); }
+    diagnostics.record('进入后台');
     // Ability has back to background
     hilog.info(DOMAIN, 'testTag', '%{public}s', 'Ability onBackground');
   }

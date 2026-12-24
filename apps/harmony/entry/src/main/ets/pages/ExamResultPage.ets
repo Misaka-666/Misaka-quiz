@@ -8,6 +8,7 @@ import { Question, QuestionType, StudyQuestionResult } from '../domain/Models';
 import { hasStructuredAnswers } from '../importer/model/MultiBlankSupport';
 import { formatJudgeAnswer } from '../importer/model/JudgeAnswer';
 import { PracticeDisplayOption, practiceAnswersForDisplay } from '../state/OptionShuffle';
+import { formatLatexDisplay } from '../state/LatexDisplayFormatter';
 import { MisakaColors, TypeBadge, PillButton, formatClockSeconds, OptionAnalysisText } from './common/QuizWidgets';
 
 @Entry
@@ -132,7 +133,7 @@ struct ExamResultPage {
           .fontColor(this.themeColors().TEXT_SUB)
       }
       .width('100%')
-      Text(question.question)
+      Text(formatLatexDisplay(question.question))
         .fontSize(14)
         .fontColor(this.themeColors().TEXT)
         .maxLines(2)
@@ -140,7 +141,7 @@ struct ExamResultPage {
         .width('100%')
       ForEach(options, (option: PracticeDisplayOption) => {
         Column({ space: 3 }) {
-          Text(`${option.displayKey}. ${option.text}`)
+          Text(`${option.displayKey}. ${formatLatexDisplay(option.text)}`)
             .fontSize(13)
             .fontColor(this.themeColors().TEXT)
             .width('100%')
@@ -149,17 +150,17 @@ struct ExamResultPage {
         .width('100%')
       }, (option: PracticeDisplayOption): string => option.originalKey)
       if (this.resultAt(index) !== null) {
-        Text(`你的答案：${this.userAnswer(question, index, options)}`)
+        Text(`你的答案：${formatLatexDisplay(this.userAnswer(question, index, options))}`)
           .fontSize(13)
           .fontColor(this.themeColors().TEXT_SUB)
           .width('100%')
       }
-      Text(`正确答案：${this.referenceAnswer(question, options)}`)
+      Text(`正确答案：${formatLatexDisplay(this.referenceAnswer(question, options))}`)
         .fontSize(13)
         .fontColor(this.themeColors().GREEN)
         .width('100%')
       if (question.analysis.trim().length > 0) {
-        Text(`总解析：${question.analysis}`)
+        Text(`总解析：${formatLatexDisplay(question.analysis)}`)
           .fontSize(13)
           .fontColor(this.themeColors().TEXT_SUB)
           .width('100%')

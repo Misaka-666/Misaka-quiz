@@ -7,6 +7,7 @@ import { QuizRepository } from '../state/QuizRepository';
 import { StudyRecord, StudyQuestionResult, QuestionType, Option } from '../domain/Models';
 import { hasStructuredAnswers, expectedAnswerText, userAnswerText } from '../importer/model/MultiBlankSupport';
 import { formatJudgeAnswer } from '../importer/model/JudgeAnswer';
+import { formatLatexDisplay } from '../state/LatexDisplayFormatter';
 import {
   MisakaColors, PillButton, StatusChip, TypeBadge, InfoNotice, OptionAnalysisText,
   formatShortTimestamp, formatClockSeconds, formatScoreValue
@@ -223,13 +224,13 @@ struct RecordDetailPage {
           .fontColor(this.themeColors().TEXT_SUB)
           .width('100%')
       }
-      Text(result.question.question)
+      Text(formatLatexDisplay(result.question.question))
         .fontSize(15)
         .fontWeight(FontWeight.Medium)
         .width('100%')
       ForEach(result.question.options, (option: Option) => {
         Column({ space: 3 }) {
-          Text(`${option.key}. ${option.text}`)
+          Text(`${option.key}. ${formatLatexDisplay(option.text)}`)
             .fontSize(13)
             .fontColor(this.themeColors().TEXT)
             .width('100%')
@@ -237,11 +238,11 @@ struct RecordDetailPage {
         }
         .width('100%')
       }, (option: Option): string => option.key)
-      Text(this.userAnswerDisplay(result))
+      Text(formatLatexDisplay(this.userAnswerDisplay(result)))
         .fontSize(13)
         .fontColor(this.themeColors().TEXT_SUB)
         .width('100%')
-      Text(this.correctAnswerDisplay(result))
+      Text(formatLatexDisplay(this.correctAnswerDisplay(result)))
         .fontSize(13)
         .fontColor(this.themeColors().TEXT_SUB)
         .width('100%')
@@ -252,7 +253,7 @@ struct RecordDetailPage {
           .width('100%')
       }
       if (result.question.analysis.trim().length > 0) {
-        Text(`总解析：${result.question.analysis}`)
+        Text(`总解析：${formatLatexDisplay(result.question.analysis)}`)
           .fontSize(13)
           .fontColor(this.themeColors().TEXT_SUB)
           .width('100%')

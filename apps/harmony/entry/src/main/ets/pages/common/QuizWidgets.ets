@@ -4,6 +4,7 @@
  */
 
 import { EyeCareColors, ThemeMode } from '../../state/QuizTheme';
+import { formatLatexDisplay } from '../../state/LatexDisplayFormatter';
 
 // 深浅色使用原资源。护眼色跟随 AppStorage，浅色与护眼互切时也会刷新。
 export class MisakaColors {
@@ -50,7 +51,7 @@ export const TYPE_LABELS: Record<string, string> = {
 };
 
 /** 应用版本标签（与 AppScope/app.json5 versionName 同步 bump） */
-export const APP_VERSION_LABEL = 'v0.9.55-harmony';
+export const APP_VERSION_LABEL = 'v0.9.62-harmony';
 
 // 练习和考试在展开竖屏时也用单栏，给题目留出整行宽度。
 export const QUESTION_TWO_PANE_QUERY = '(min-width: 540vp) and (orientation: landscape)';
@@ -309,7 +310,7 @@ export struct ChoiceCard {
         .height(32)
         .textAlign(TextAlign.Center)
       Column({ space: 5 }) {
-        Text(this.text.length > 0 ? this.text : '（空）')
+        Text(this.text.length > 0 ? formatLatexDisplay(this.text) : '（空）')
           .fontSize(this.fontSize)
           .lineHeight(this.lineHeight)
           .fontColor(this.themeColors().TEXT)
@@ -341,7 +342,7 @@ export struct OptionAnalysisText {
 
   build() {
     if (this.reason.trim().length > 0) {
-      Text(this.reason)
+      Text(formatLatexDisplay(this.reason))
         .fontSize(13)
         .lineHeight(20)
         .fontColor(this.themeColors().TEXT_SUB)
@@ -415,13 +416,13 @@ export struct AnswerResultBlock {
         .alignSelf(ItemAlign.Start)
       }
       if (this.title.length > 0) {
-        Text(this.title)
+        Text(formatLatexDisplay(this.title))
           .fontSize(14)
           .fontWeight(FontWeight.Medium)
           .fontColor(this.themeColors().TEXT)
       }
       if (this.body.length > 0) {
-        Text(this.body)
+        Text(formatLatexDisplay(this.body))
           .fontSize(14)
           .lineHeight(22)
           .fontColor(this.themeColors().TEXT)

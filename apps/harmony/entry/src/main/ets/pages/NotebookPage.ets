@@ -4,8 +4,10 @@ import { expectedAnswerText, hasStructuredAnswers } from '../importer/model/Mult
 import { noteKey, noteRows, NoteRow } from '../state/PendingNotes';
 import { QuizRepository } from '../state/QuizRepository';
 import { matchesListQuestion, searchTokens } from '../state/QuestionSearch';
+import { formatLatexDisplay } from '../state/LatexDisplayFormatter';
 import { QuizListSearch } from './common/QuizListSearch';
 import { ReviewListSource } from './common/ReviewListSource';
+import { AiSingleQuestionPanel } from './common/AiSingleQuestionPanel';
 import { MisakaColors, OptionAnalysisText, PillButton, typeLabel } from './common/QuizWidgets';
 
 @Entry
@@ -56,6 +58,7 @@ struct NotebookPage {
 
   onBackPress(): boolean {
     if (!this.selectedKey) { return false; }
+    this.getUIContext().getFocusController().clearFocus();
     this.selectedKey = '';
     return true;
   }
@@ -80,29 +83,39 @@ struct NotebookPage {
   details(row: NoteRow) {
     Column({ space: 12 }) {
       Scroll() {
-        Column({ space: 14 }) {
-          this.source(row)
-          Text(row.title()).fontSize(16).lineHeight(25)
-            .fontWeight(FontWeight.Medium).fontColor(this.colors().TEXT).width('100%')
-          ForEach(row.question.images, (picture: QuestionImage) => {
-            Image('file://' + picture.localPath).width('100%').height(220).objectFit(ImageFit.Contain)
-              .backgroundColor(this.colors().MUTED).borderRadius(10)
-          }, (picture: QuestionImage): string => picture.id)
-          ForEach(row.question.options, (option: Option) => {
-            Column({ space: 4 }) {
-              Text(`${option.key}. ${option.text}`).fontSize(16).lineHeight(24).width('100%').fontColor(this.colors().TEXT)
-              OptionAnalysisText({ reason: option.analysis })
-            }.width('100%')
-          }, (option: Option): string => option.key)
-          Text('正确答案：' + this.answer(row.question)).width('100%').fontSize(16)
-            .fontColor(this.colors().PRIMARY).fontWeight(FontWeight.Medium)
-          if (row.question.analysis.trim()) {
-            Text('总解析：' + row.question.analysis).width('100%').fontSize(16).lineHeight(25).fontColor(this.colors().TEXT)
-          }
-        }.width('100%').padding(16).backgroundColor(this.colors().CARD).borderRadius(14)
+        Column({ space: 12 }) {
+          Column({ space: 14 }) {
+            this.source(row)
+            Text(formatLatexDisplay(row.title())).fontSize(16).lineHeight(25)
+              .fontWeight(FontWeight.Medium).fontColor(this.colors().TEXT).width('100%')
+            ForEach(row.question.images, (picture: QuestionImage) => {
+              Image('file://' + picture.localPath).width('100%').height(220).objectFit(ImageFit.Contain)
+                .backgroundColor(this.colors().MUTED).borderRadius(10)
+            }, (picture: QuestionImage): string => picture.id)
+            ForEach(row.question.options, (option: Option) => {
+              Column({ space: 4 }) {
+                Text(`${option.key}. ${formatLatexDisplay(option.text)}`).fontSize(16).lineHeight(24).width('100%').fontColor(this.colors().TEXT)
+                OptionAnalysisText({ reason: option.analysis })
+              }.width('100%')
+            }, (option: Option): string => option.key)
+            Text('正确答案：' + formatLatexDisplay(this.answer(row.question))).width('100%').fontSize(16)
+              .fontColor(this.colors().PRIMARY).fontWeight(FontWeight.Medium)
+            if (row.question.analysis.trim()) {
+              Text('总解析：' + formatLatexDisplay(row.question.analysis)).width('100%').fontSize(16).lineHeight(25).fontColor(this.colors().TEXT)
+            }
+          }.width('100%').padding(16).backgroundColor(this.colors().CARD).borderRadius(14)
+          AiSingleQuestionPanel({
+            bankId: row.entry.bankId,
+            bankName: row.bankName,
+            question: row.question,
+            allowInteractive: this.repo.settings.aiSingleQuestionAnalysisEnabled,
+            panelTick: this.revision
+          })
+        }.width('100%')
       }.width('100%').layoutWeight(1).align(Alignment.Top)
       Row() {
         PillButton({ label: '完成笔记', primary: true, grow: true, onTap: (): void => {
+          this.getUIContext().getFocusController().clearFocus();
           if (this.repo.setPendingNote(row.entry.bankId, row.entry.questionId, false)) {
             this.selectedKey = '';
             this.refresh();
@@ -140,7 +153,7 @@ struct NotebookPage {
               ListItem() {
                 Column({ space: 10 }) {
                   this.source(item)
-                  Text(item.title()).fontSize(16).lineHeight(24).fontColor(this.colors().TEXT)
+                  Text(formatLatexDisplay(item.title())).fontSize(16).lineHeight(24).fontColor(this.colors().TEXT)
                     .maxLines(3).textOverflow({ overflow: TextOverflow.Ellipsis }).width('100%')
                 }.width('100%').padding(14).backgroundColor(this.colors().CARD).borderRadius(14)
                 .onClick((): void => {

@@ -21,8 +21,11 @@ const { applyWrongAnswer, applyWrongRight } = await import(new URL(`${base}/stat
 const { appendAiReasoningPreview } = await import(new URL(`${base}/ai/AiSse.ts`, import.meta.url));
 const { cloneQuestion } = await import(new URL(`${base}/importer/model/MultiBlankSupport.ts`, import.meta.url));
 const {
-  SingleQuestionAiCacheStorage, SingleQuestionAiCacheStore, isCompleteSingleQuestionAnalysis
+  AiQuestionTurn, SingleQuestionAiCacheStorage, SingleQuestionAiCacheStore,
+  displayOptionOrderCode, formatFallbackAnalysisNote, isCompleteSingleQuestionAnalysis,
+  singleQuestionAiQuestionKey
 } = await import(new URL(`${base}/ai/AiSingleQuestionCacheCodec.ts`, import.meta.url));
+const { AiStreamCallback } = await import(new URL(`${base}/ai/AiTypes.ts`, import.meta.url));
 
 // ---------- JavaRandom 与 java.util.Random 逐位一致 ----------
 assert.equal(new JavaRandom(0).nextInt(), -1155484576, 'Random(0).nextInt() 公认值');
@@ -181,6 +184,7 @@ class FakeHost extends PracticeHost {
   const snapshot = JSON.parse(JSON.stringify(oldPractice.snapshot()));
   snapshot.results.questionResults[0].correct = false;
   assert.ok(repairJudgeSnapshot(snapshot));
+  assert.ok(snapshot.results.questionResults[0].practiceEdit);
   assert.ok(!repairJudgeSnapshot(snapshot));
   const resumed = new PracticeSessionCore(oldHost);
   assert.ok(resumed.restoreSnapshot(snapshot));
@@ -194,6 +198,8 @@ class FakeHost extends PracticeHost {
   batch.toggleAnswer('A', false);
   assert.ok(batch.submitBatch());
   assert.equal(batch.resultCorrectAt(0), true);
+  assert.ok(batch.beginAnswerEdit());
+  assert.equal(batch.isEditingAnswer(), false);
 
   const oldResult = new StudyQuestionResult(question, ['A'], false, '正确');
   oldResult.maxScore = 2.5;
@@ -240,6 +246,130 @@ bank.questions = [
   single('q1', ['A']), single('q2', ['B']), single('q3', ['A']),
   mq, multiBlank('mb2', [['x'], ['y']]), new Question('sh2', QuestionType.SHORT, '简答2')
 ];
+
+// 改答只替换本场本题的贡献。用一次正常判题的完整错题状态作对照。
+{
+  const editBank = new QuizBank('edit', '修改答案');
+  editBank.questions = [shuffleQ, mq, mb, sq, judgeQuestion('edit-j', ['正确']), bq];
+  const h = new FakeHost(editBank);
+  const s = new PracticeSessionCore(h);
+  s.start(bankPoolSources(editBank, h.isSlashed), ALL_QUESTION_TYPES, false, PRACTICE_MODE_INSTANT, 10, null, null);
+  const order = () => practiceDisplayOptions(s.currentQuestion(), true, s.optionShuffleSeed, s.currentSessionKey());
+  const originalOrder = order();
+  s.toggleAnswer('A', false);
+  assert.equal(s.submitQuestion().correct, false);
+  assert.equal(s.submitQuestion(), null);
+  assert.equal(s.beginAnswerEdit(), '');
+  assert.equal(s.lastResult, null);
+  assert.deepEqual(s.selectedAnswer, ['A']);
+  s.toggleAnswer('B', false);
+  assert.equal(s.resultCorrectAt(0), false);
+  assert.equal(s.answeredCount(), 1);
+  s.nextQuestion();
+  s.toggleAnswer('A', true);
+  s.submitQuestion();
+  assert.equal(s.beginAnswerEdit(), '');
+  s.toggleAnswer('A', true);
+  const snap = JSON.parse(JSON.stringify(s.snapshot()));
+  assert.ok(s.restoreSnapshot(snap));
+  assert.equal(s.isEditingAnswer(), true);
+  assert.deepEqual(s.selectedAnswer, []);
+  s.cancelAnswerEdit();
+  assert.deepEqual(s.selectedAnswer, ['A']);
+  assert.equal(s.lastResult.correct, false);
+  s.previousQuestion();
+  assert.deepEqual(order(), originalOrder);
+  assert.deepEqual(s.selectedAnswer, ['B']);
+  assert.ok(s.submitQuestion().correct);
+  assert.equal(h.wrongBookArr.length, 1);
+  assert.equal(s.autoScoredAccuracyPercent(), 50);
+  assert.equal(s.beginAnswerEdit(), '');
+  s.toggleAnswer('C', false);
+  assert.equal(s.submitQuestion().correct, false);
+  assert.equal(s.beginAnswerEdit(), '');
+  s.toggleAnswer('D', false);
+  s.submitQuestion();
+  assert.equal(h.wrongBookArr[0].wrongCount, 1);
+  assert.deepEqual(h.wrongBookArr[0].lastAnswer, ['D']);
+  assert.equal(s.answeredCount(), 2);
+  s.nextQuestion();
+  assert.equal(s.beginAnswerEdit(), '');
+  s.toggleAnswer('C', true);
+  assert.ok(s.submitQuestion().correct);
+  s.nextQuestion();
+  s.updateBlankAnswer(2, '丙');
+  s.submitQuestion();
+  assert.equal(s.beginAnswerEdit(), '');
+  assert.deepEqual(s.selectedAnswer, ['', '', '丙']);
+  s.updateBlankAnswer(0, '甲');
+  s.updateBlankAnswer(1, '乙');
+  assert.ok(s.submitQuestion().correct);
+  s.nextQuestion();
+  s.updateTextAnswer('初稿');
+  s.submitQuestion();
+  assert.equal(s.beginAnswerEdit(), '');
+  s.updateTextAnswer('修订');
+  assert.equal(s.submitQuestion().autoScored, false);
+  s.nextQuestion();
+  s.toggleAnswer('B', false);
+  s.submitQuestion();
+  assert.equal(s.beginAnswerEdit(), '');
+  s.toggleAnswer('A', false);
+  assert.ok(s.submitQuestion().correct);
+  s.nextQuestion();
+  s.updateTextAnswer('错');
+  s.submitQuestion();
+  assert.equal(s.beginAnswerEdit(), '');
+  s.updateTextAnswer('同义答案');
+  assert.ok(s.submitQuestion().correct);
+  assert.equal(s.autoScoredAccuracyPercent(), 80);
+  assert.equal(s.beginAnswerEdit(), '');
+  s.updateTextAnswer('未提交');
+  s.completeSession();
+  assert.equal(h.records[0].questionResults.length, 6);
+  assert.equal(h.records[0].correct, 4);
+  assert.deepEqual(h.records[0].questionResults[3].userAnswer, ['修订']);
+  assert.deepEqual(h.records[0].questionResults[5].userAnswer, ['同义答案']);
+  assert.equal(h.wrongBookArr.length, 1);
+}
+{
+  const h = new FakeHost(bank);
+  const s = new PracticeSessionCore(h);
+  const q = bank.questions[0];
+  applyWrongAnswer(h.wrongBookArr, bank, q, ['B'], '考试', FIXED_NOW - 5000);
+  applyWrongRight(h.wrongBookArr, bank, q, FIXED_NOW - 3000);
+  const before = wrongEntryToJson(h.wrongBookArr[0]);
+  s.start(bankPoolSources(bank, h.isSlashed), [], false, PRACTICE_MODE_INSTANT, 10, null, null);
+  let now = FIXED_NOW;
+  h.now = () => ++now;
+  for (const answer of ['A', 'A', 'B', 'B', 'A']) {
+    if (s.lastResult) assert.equal(s.beginAnswerEdit(), '');
+    s.toggleAnswer(answer, false);
+    assert.ok(s.submitQuestion());
+    const expected = [parseWrongEntry(before)];
+    const at = h.wrongBookArr[0].timestamp;
+    if (answer === 'A') applyWrongRight(expected, bank, q, at);
+    else applyWrongAnswer(expected, bank, q, [answer], '练习', at);
+    assert.deepEqual(h.wrongBookArr, expected);
+    assert.ok(s.restoreSnapshot(JSON.parse(JSON.stringify(s.snapshot()))));
+  }
+  const legacy = s.snapshot();
+  delete legacy.results.questionResults[0].practiceEdit;
+  const old = new PracticeSessionCore(h);
+  assert.ok(old.restoreSnapshot(legacy));
+  assert.match(old.beginAnswerEdit(), /旧版练习/);
+  assert.ok(old.lastResult.correct);
+  assert.equal(s.beginAnswerEdit(), '');
+  s.toggleAnswer('B', false);
+  applyWrongAnswer(h.wrongBookArr, bank, q, ['B'], '考试', ++now);
+  const changed = structuredClone(h.wrongBookArr);
+  assert.equal(s.submitQuestion(), null);
+  assert.equal(s.resultCorrectAt(0), true);
+  assert.deepEqual(structuredClone(h.wrongBookArr), changed);
+  s.cancelAnswerEdit();
+  assert.match(s.beginAnswerEdit(), /错题记录已更新/);
+  assert.equal(s.isEditingAnswer(), false);
+}
 
 // 顶栏正确率只统计已自动判分的结果，续答从快照重算。
 {
@@ -503,12 +633,12 @@ for (const source of [pageSource, examSource]) {
 }
 
 // 执行页面的实际提交方法，用可控定时器验证查看解析与自动跳题的区别。
-const submitMethod = pageSource.slice(pageSource.indexOf('  private submitCurrent('), pageSource.indexOf('  private onOptionTap('));
+const submitMethod = pageSource.slice(pageSource.indexOf('  private cancelAutoNext('), pageSource.indexOf('  private unsubmittedCount('));
 const timers = new Map();
 let timerId = 0;
-const PageHarness = new Function('setTimeout', 'clearTimeout',
+const PageHarness = new Function('setTimeout', 'clearTimeout', 'QuestionType', 'PRACTICE_MODE_BATCH',
   `${stripTypeScriptTypes(`class PageHarness { ${submitMethod} }`)}; return PageHarness;`
-)((callback) => { timers.set(++timerId, callback); return timerId; }, (id) => timers.delete(id));
+)((callback) => { timers.set(++timerId, callback); return timerId; }, (id) => timers.delete(id), QuestionType, PRACTICE_MODE_BATCH);
 const page = new PageHarness();
 const reviewSession = new PracticeSessionCore(new FakeHost(bank));
 reviewSession.start(pool, [], false, 'instant_feedback', 10, null, '自检题库');
@@ -542,6 +672,26 @@ page.submitCurrent();
 assert.equal(timers.size, 1);
 page.submitCurrent(false);
 assert.equal(timers.size, 0, '查看解析取消已经排队的跳题');
+page.syncTextMirrors = () => {};
+page.resetAiIfQuestionChanged = (force) => assert.equal(force, true);
+page.isRecite = () => false;
+page.toggleAnswerEdit();
+page.repo.settings.practiceAutoSubmitEnabled = false;
+page.onOptionTap({originalKey:'B'});
+assert.ok(reviewSession.isEditingAnswer());
+assert.equal(reviewSession.resultCorrectAt(2), true);
+page.toggleAnswerEdit();
+assert.deepEqual(reviewSession.selectedAnswer, ['A']);
+page.repo.settings.practiceAutoSubmitEnabled = true;
+page.toggleAnswerEdit();
+page.onOptionTap({originalKey:'B'});
+assert.equal(reviewSession.lastResult.correct, false);
+page.toggleAnswerEdit();
+page.onOptionTap({originalKey:'A'});
+assert.equal(timers.size, 1);
+page.toggleAnswerEdit();
+assert.equal(timers.size, 0, '修改答案取消已经排队的跳题');
+assert.ok(reviewSession.isEditingAnswer());
 assert.match(pageSource, /label: '查看解析'[\s\S]*?this\.submitCurrent\(false\)/, '解析按钮使用不跳题路径');
 
 console.log('session-core self-check: ALL PASS');
@@ -684,19 +834,32 @@ console.log('session-core self-check: ALL PASS');
   const harness = stripTypeScriptTypes(`
     class FavoritePageHarness { ${refresh} ${filter} ${start} }
     class WrongPageHarness { ${wrongRefresh} ${wrongPractice} }
-    class SourceRepositoryHarness { ${wrongStart} ${favoriteStart} ${sourceStart} }
+    class SourceRepositoryHarness { logPractice() {}  ${wrongStart} ${favoriteStart} ${sourceStart} }
   `);
+  const {
+    MAX_SAVED_PRACTICES, hasSubmittedAnswer, snapshotSessionId, computeSavedRetention, shallowCopyRecord
+  } = await import(new URL(`${base}/state/PracticeRetention.ts`, import.meta.url));
   let opens = 0;
   const [FavoritePageHarness, SourceRepositoryHarness, WrongPageHarness] = new Function(
-    'matchesListQuestion', 'filterWrongEntries', 'sortWrongEntries', 'WRONG_SORT_RANDOM',
+    'diagnostics', 'matchesListQuestion', 'filterWrongEntries', 'sortWrongEntries', 'WRONG_SORT_RANDOM',
     'PracticeQuestionSource', 'ALL_QUESTION_TYPES', 'PRACTICE_MODE_INSTANT', 'WrongStatus', 'router',
+    'MAX_SAVED_PRACTICES', 'hasSubmittedAnswer', 'snapshotSessionId', 'computeSavedRetention', 'shallowCopyRecord',
     `${harness}; return [FavoritePageHarness, SourceRepositoryHarness, WrongPageHarness];`
-  )(matchesListQuestion, filterWrongEntries, sortWrongEntries, 'random',
-    PracticeQuestionSource, ALL_QUESTION_TYPES, PRACTICE_MODE_INSTANT, WrongStatus, { pushUrl: () => { opens += 1; } });
+  )({record() {}}, matchesListQuestion, filterWrongEntries, sortWrongEntries, 'random',
+    PracticeQuestionSource, ALL_QUESTION_TYPES, PRACTICE_MODE_INSTANT, WrongStatus,
+    { pushUrl: () => { opens += 1; return Promise.resolve(); } },
+    MAX_SAVED_PRACTICES, hasSubmittedAnswer, snapshotSessionId, computeSavedRetention, shallowCopyRecord);
   const h = new FakeHost(bank);
   const practice = new PracticeSessionCore(h);
   const repo = new SourceRepositoryHarness();
+  let stored;
   repo.practice = practice;
+  repo.savedPractices = [];
+  repo.completedPracticeIds = [];
+  repo.deferredPracticeSession = {};
+  repo.practiceSaveTimer = -1;
+  repo.switchingPractice = false;
+  repo.persist = () => { stored = JSON.parse(JSON.stringify(practice.snapshot())); return true; };
   repo.settings = { resolvePreferredBatchGroupSize: () => 10, practiceReciteModeEnabled: false };
   repo.groupNameOfBank = (id) => id === bank.id ? '甲组' : '乙组';
   const entries = bank.questions.map((q) => new FavoriteQuestionEntry(bank.id, bank.name, q, FIXED_NOW));
@@ -704,7 +867,7 @@ console.log('session-core self-check: ALL PASS');
   const favorite = new FavoritePageHarness();
   Object.assign(favorite, {
     repo, rows, tokens: [], favorites: () => entries, groupNameOf: (entry) => repo.groupNameOfBank(entry.bankId),
-    favBankFilter: null, favGroupFilter: null, questionType: '', randomize: false, reciteMode: false
+    favBankFilter: null, favGroupFilter: null, questionType: '', randomize: false, reciteMode: false, launchingPractice: false
   });
   assert.deepEqual(favorite.filtered(), entries, '全部题型保留填空和简答');
   favorite.favBankFilter = 'b2';
@@ -720,6 +883,7 @@ console.log('session-core self-check: ALL PASS');
   assert.deepEqual(rows.entries, [entries.at(-1)]);
   assert.equal(favorite.filteredCount, 3);
   favorite.startPractice();
+  favorite.launchingPractice = false;
   assert.deepEqual(practice.questions.map(q => q.id), ['q1', 'q2', 'q3']);
   assert.equal(practice.sourceLabel, '收藏夹');
   assert.equal(practice.reciteMode, false);
@@ -728,12 +892,12 @@ console.log('session-core self-check: ALL PASS');
   favorite.tokens = searchTokens('没有任何结果');
   favorite.updateList();
   assert.equal(favorite.searchCount, 0);
-  let stored;
   h.checkpoint = () => { stored = JSON.parse(JSON.stringify(practice.snapshot())); };
   const random = Math.random;
   try {
     Math.random = () => 0;
     favorite.startPractice();
+    favorite.launchingPractice = false;
   } finally {
     Math.random = random;
   }
@@ -796,42 +960,68 @@ console.log('session-core self-check: ALL PASS');
 }
 console.log('practice autosave + AI view regression: ALL PASS');
 
-// 执行真实页面分析方法：缓存恢复、切题落库、失败保留旧结果与过期 UI 隔离。
+// 执行真实页面分析与问 AI 方法：缓存恢复（含按题回退）、切题落库、失败保留旧结果与过期 UI 隔离。
 {
   const page = readFileSync(new URL(`${base}/pages/PracticePage.ets`, import.meta.url), 'utf8');
-  const method = page.slice(page.indexOf('  private runSingleQuestionAiAnalysis'), page.indexOf('  private runFreeAsk'));
+  const methods = page.slice(page.indexOf('  private runSingleQuestionAiAnalysis'), page.indexOf('  private sessionKey()'));
   const restoreBlock = page.slice(page.indexOf('  private cacheFilesDir'), page.indexOf('  private isSubmittedNow()'));
   const cacheFiles = new Map();
   const cacheStore = new SingleQuestionAiCacheStore(new SingleQuestionAiCacheStorage(
     (scope) => cacheFiles.has(scope) ? JSON.parse(cacheFiles.get(scope)) : null,
     (scope, text) => { cacheFiles.set(scope, text); return true; }
   ));
+  let onHistoryChanged = () => {};
   const CacheBridge = {
     beginRequest: (b, q, d, a) => cacheStore.beginRequest(b, q, d, a),
     load: (s, b, q, d, a) => cacheStore.load(s, b, q, d, a),
-    save: (s, b, q, d, a, r, t) => cacheStore.save(s, b, q, d, a, r, t)
+    loadWithFallback: (s, b, q, d, a) => cacheStore.loadWithFallback(s, b, q, d, a),
+    save: (s, b, q, d, a, r, t) => cacheStore.save(s, b, q, d, a, r, t),
+    history: (s, k) => cacheStore.history(s, k),
+    saveTurn: (s, k, turn) => {
+      const ok = cacheStore.saveTurn(s, k, turn);
+      if (ok) { onHistoryChanged(k); }
+      return ok;
+    }
   };
   let resolveRequest, rejectRequest, emitReasoning;
-  const Client = { analyzeSingleQuestion: (_config, _question, _answer, onReasoning, _timeout, bankId, bankName) => new Promise((resolve, reject) => {
-    assert.deepEqual([bankId, bankName], ['b1', '原题库 A']);
-    resolveRequest = resolve; rejectRequest = reject;
-    emitReasoning = onReasoning;
-  }) };
+  let resolveAsk, rejectAsk, emitAskCallback;
+  let uuidSeq = 0;
+  const Client = {
+    analyzeSingleQuestion: (_config, _question, _answer, onReasoning, _timeout, bankId, bankName) => new Promise((resolve, reject) => {
+      assert.deepEqual([bankId, bankName], ['b1', '原题库 A']);
+      resolveRequest = resolve; rejectRequest = reject;
+      emitReasoning = onReasoning;
+    }),
+    freeAskStreaming: (_config, _question, _prompt, callback, _timeout, bankId, bankName) => new Promise((resolve, reject) => {
+      assert.deepEqual([bankId, bankName], ['b1', '原题库 A']);
+      emitAskCallback = callback;
+      resolveAsk = resolve; rejectAsk = reject;
+    })
+  };
   const Harness = new Function(
     'MisakaAiClient', 'aiDisplayQuestionWithAnswer', 'appendAiReasoningPreview',
     'AiSingleQuestionCache', 'cloneQuestion', 'isCompleteSingleQuestionAnalysis',
-    stripTypeScriptTypes(`class Harness { ${method}\n${restoreBlock} }`) + '; return Harness;'
+    'AiQuestionTurn', 'AiStreamCallback', 'displayOptionOrderCode',
+    'formatFallbackAnalysisNote', 'singleQuestionAiQuestionKey', 'util',
+    stripTypeScriptTypes(`class Harness { ${methods}\n${restoreBlock} }`) + '; return Harness;'
   )(
     Client,
     (q, options, answer) => ({ question: q, userAnswer: answer }),
     appendAiReasoningPreview,
     CacheBridge,
     cloneQuestion,
-    isCompleteSingleQuestionAnalysis
+    isCompleteSingleQuestionAnalysis,
+    AiQuestionTurn,
+    AiStreamCallback,
+    displayOptionOrderCode,
+    formatFallbackAnalysisNote,
+    singleQuestionAiQuestionKey,
+    { generateRandomUUID: () => `uuid-${++uuidSeq}` }
   );
   const q1 = single('q1', ['A']);
   const q2 = single('q2', ['B']);
   const view = new Harness();
+  onHistoryChanged = (k) => view.restoreAskHistory(k);
   let currentKey = 'b1#q1';
   let currentQ = q1;
   let submitted = true;
@@ -848,9 +1038,17 @@ console.log('practice autosave + AI view regression: ALL PASS');
   view.sessionKey = () => currentKey;
   view.canShowAiPanels = () => view.repo.settings.aiSingleQuestionAnalysisEnabled && submitted;
   view.aiQuestionAnalysis = null;
+  view.aiAnalysisCacheNote = '';
   view.aiQuestionError = '';
   view.aiQuestionLoading = false;
   view.aiQuestionReasoning = '';
+  view.freeAskHistoryCollapsed = false;
+  view.freeAskComposerOpen = false;
+  view.freeAskInput = '';
+  view.freeAskHistory = [];
+  view.freeAskError = '';
+  view.freeAskLoading = false;
+  view.freeAskStream = '';
   view.aiRequestGeneration = 1;
   view.bump = () => { throw new Error('AI must not rebuild page'); };
 
@@ -862,6 +1060,7 @@ console.log('practice autosave + AI view regression: ALL PASS');
   resolveRequest({ questionId: 'q1', suggestedAnswer: 'A', matchesLocalAnswer: true, analysis: '已完成', confidence: 'HIGH', needsReview: false, warning: '', optionAnalyses: [] });
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(view.aiQuestionAnalysis.analysis, '已完成');
+  assert.equal(view.aiAnalysisCacheNote, '');
   assert.equal(view.aiQuestionLoading, false);
   assert.equal(view.aiQuestionReasoning, '');
 
@@ -881,32 +1080,59 @@ console.log('practice autosave + AI view regression: ALL PASS');
   assert.equal(view.aiQuestionError, 'AI 未返回有效解析。');
   assert.equal(view.aiQuestionAnalysis.analysis, '已完成');
 
-  // 4) 切题后收到结果：不污染当前题 UI，结果归属原题并在切回时恢复
+  // 4) 切题后收到单题分析与问 AI 结果：不污染当前题 UI，结果归属原题并在切回时自动恢复
   view.runSingleQuestionAiAnalysis();
+  view.freeAskInput = '为什么选A？';
+  view.runFreeAsk();
+  assert.equal(view.freeAskHistory.length, 1);
+  assert.equal(view.freeAskLoading, true);
+  emitAskCallback.onContent('流式部分内容');
+  assert.equal(view.freeAskStream, '流式部分内容');
+
   currentQ = q2;
   currentKey = 'b1#q2';
   view.session.selectedAnswer = ['B'];
   view.aiRequestGeneration++;
   view.aiQuestionAnalysis = null;
+  view.aiAnalysisCacheNote = '';
+  view.freeAskHistory = [];
+  view.freeAskStream = '';
   emitReasoning('旧思考内容');
+  emitAskCallback.onContent('迟到流式内容');
   assert.equal(view.aiQuestionReasoning, '');
+  assert.equal(view.freeAskStream, '');
   resolveRequest({ questionId: 'q1', suggestedAnswer: 'A', matchesLocalAnswer: true, analysis: '更新版解析', confidence: 'HIGH', needsReview: false, warning: '', optionAnalyses: [] });
+  resolveAsk('因为甲是正确答案');
   await new Promise(resolve => setImmediate(resolve));
-  assert.equal(view.aiQuestionAnalysis, null, '切到 Q2 后不会显示 Q1 的结果');
+  assert.equal(view.aiQuestionAnalysis, null, '切到 Q2 后不会显示 Q1 的解析');
+  assert.deepEqual(view.freeAskHistory, [], '切到 Q2 后不会显示 Q1 的问 AI 回复');
 
   currentQ = q1;
   currentKey = 'b1#q1';
   view.session.selectedAnswer = ['A'];
   view.restoreCachedAiForCurrent();
   assert.equal(view.aiQuestionAnalysis.analysis, '更新版解析', '切回 Q1 从本地缓存读到新结果');
+  assert.equal(view.freeAskHistory.length, 1);
+  assert.equal(view.freeAskHistory[0].reply, '因为甲是正确答案', '切回 Q1 自动恢复后台完成的问 AI 回答');
 
-  // 5) 未提交前（非背题）不提前显示缓存
+  // 4b) 换作答（或背题）：AI 解析自动回退并带说明，问 AI 完全共享历史
+  view.session.selectedAnswer = ['B'];
+  view.restoreCachedAiForCurrent();
+  assert.equal(view.aiQuestionAnalysis.analysis, '更新版解析', '换作答自动回退显示本题最近解析');
+  assert.ok(view.aiAnalysisCacheNote.includes('当时作答：A'));
+  assert.equal(view.freeAskHistory.length, 1, '换作答仍自动显示本题问 AI 历史');
+
+  // 5) 未提交前（非背题）不提前显示缓存解析与问 AI 历史
   submitted = false;
   view.restoreCachedAiForCurrent();
   assert.equal(view.aiQuestionAnalysis, null, '普通答题提交前不提前显示解析');
+  assert.deepEqual(view.freeAskHistory, [], '普通答题提交前不提前显示问 AI 历史');
   submitted = true;
+  view.session.selectedAnswer = ['A'];
   view.restoreCachedAiForCurrent();
   assert.equal(view.aiQuestionAnalysis.analysis, '更新版解析', '提交后立即显示匹配缓存');
+  assert.equal(view.aiAnalysisCacheNote, '');
+  assert.equal(view.freeAskHistory.length, 1, '提交后立即自动显示问 AI 历史');
 
   // 6) 错题/收藏跨题库映射仍取真实来源 bankId
   const bankA = new QuizBank('bank-a', 'A');
@@ -977,4 +1203,263 @@ console.log('AI asynchronous view state: ALL PASS');
   assert.equal(view.resultUserAnswerText(q, []), '你的答案：B、A');
   assert.ok(!pageSource.includes("AnswerResultBlock({ correct: true"), '解析和背题不能伪造答对状态');
   console.log('乱序结果展示：单选、多选、背题、填空、原始数据不变通过');
+}
+
+// ---------- 最近 5 场练习保护：有效提交、活动时间、恢复与旧存档兼容（S01-S15） ----------
+{
+  const {
+    MAX_SAVED_PRACTICES, hasSubmittedAnswer, snapshotLastActiveAt,
+    computeSavedRetention, selectAccountPractices
+  } = await import(new URL(`${base}/state/PracticeRetention.ts`, import.meta.url));
+  assert.equal(MAX_SAVED_PRACTICES, 5);
+
+  let clock = 1760000000000;
+  const retentionBank = new QuizBank('ret-bank', '保护测试题库');
+  retentionBank.questions = [
+    single('rq1', ['A']),
+    single('rq2', ['B']),
+    multiBlank('rq3', [['甲'], ['乙']]),
+    new Question('rq4', QuestionType.SHORT, '简答题')
+  ];
+  const makeHost = () => {
+    const h = new FakeHost(retentionBank);
+    h.now = () => clock;
+    return h;
+  };
+  const retPool = bankPoolSources(retentionBank, () => false);
+
+  // S01: 新开空练习不具备暂存资格
+  {
+    const s = new PracticeSessionCore(makeHost());
+    assert.ok(s.start(retPool, ALL_QUESTION_TYPES, false, PRACTICE_MODE_INSTANT, 10, 'BANK', '保护测试题库'));
+    assert.equal(hasSubmittedAnswer(s.snapshot()), false, 'S01: 新开空练习不能暂存');
+    assert.equal(s.snapshot().isCurrent, true);
+    assert.equal(s.snapshot().lastActiveAt, clock);
+  }
+
+  // S02: 仅选择答案（草稿）不具备暂存资格
+  {
+    const s = new PracticeSessionCore(makeHost());
+    s.start(retPool, ALL_QUESTION_TYPES, false, PRACTICE_MODE_INSTANT, 10, 'BANK', '保护测试题库');
+    s.toggleAnswer('A', false);
+    s.nextQuestion();
+    s.goToQuestion(2);
+    s.updateBlankAnswer(0, '甲');
+    assert.equal(hasSubmittedAnswer(s.snapshot()), false, 'S02: 仅选草稿不能暂存');
+  }
+
+  // S03: 提交正确答案可以暂存
+  {
+    const s = new PracticeSessionCore(makeHost());
+    s.start(retPool, ALL_QUESTION_TYPES, false, PRACTICE_MODE_INSTANT, 10, 'BANK', '保护测试题库');
+    s.toggleAnswer('A', false);
+    assert.ok(s.submitQuestion().correct);
+    assert.equal(hasSubmittedAnswer(s.snapshot()), true, 'S03: 提交正确答案可暂存');
+  }
+
+  // S04: 提交错误答案可以暂存
+  {
+    const s = new PracticeSessionCore(makeHost());
+    s.start(retPool, ALL_QUESTION_TYPES, false, PRACTICE_MODE_INSTANT, 10, 'BANK', '保护测试题库');
+    s.toggleAnswer('B', false);
+    assert.equal(s.submitQuestion().correct, false);
+    assert.equal(hasSubmittedAnswer(s.snapshot()), true, 'S04: 提交错误答案可暂存');
+  }
+
+  // S05: 单题提交空白不能暂存（含空白主观题）
+  {
+    const s = new PracticeSessionCore(makeHost());
+    s.start(retPool, ALL_QUESTION_TYPES, false, PRACTICE_MODE_INSTANT, 10, 'BANK', '保护测试题库');
+    s.submitQuestion();
+    s.goToQuestion(3);
+    s.updateTextAnswer('   ');
+    s.submitQuestion();
+    assert.equal(hasSubmittedAnswer(s.snapshot()), false, 'S05: 提交空白不能暂存');
+    // 提交有内容的主观题可以暂存
+    const s2 = new PracticeSessionCore(makeHost());
+    s2.start(retPool, ALL_QUESTION_TYPES, false, PRACTICE_MODE_INSTANT, 10, 'BANK', '保护测试题库');
+    s2.goToQuestion(3);
+    s2.updateTextAnswer('0');
+    s2.submitQuestion();
+    assert.equal(hasSubmittedAnswer(s2.snapshot()), true, '主观题非空作答可暂存');
+  }
+
+  // S06: 批量全部空白不能暂存
+  {
+    const s = new PracticeSessionCore(makeHost());
+    s.start(retPool, ALL_QUESTION_TYPES, false, PRACTICE_MODE_BATCH, 2, 'BANK', '保护测试题库');
+    assert.ok(s.submitBatch());
+    assert.equal(s.answerResults.size, 2);
+    assert.equal(hasSubmittedAnswer(s.snapshot()), false, 'S06: 批量全部空白不能暂存');
+  }
+
+  // S07: 批量部分作答可以暂存
+  {
+    const s = new PracticeSessionCore(makeHost());
+    s.start(retPool, ALL_QUESTION_TYPES, false, PRACTICE_MODE_BATCH, 2, 'BANK', '保护测试题库');
+    s.nextQuestion();
+    s.toggleAnswer('B', false);
+    assert.ok(s.submitBatch());
+    assert.equal(hasSubmittedAnswer(s.snapshot()), true, 'S07: 批量部分作答可暂存');
+  }
+
+  // S08: 填空题多个空，只有一空有内容可以暂存
+  {
+    const s = new PracticeSessionCore(makeHost());
+    s.start(retPool, ALL_QUESTION_TYPES, false, PRACTICE_MODE_INSTANT, 10, 'BANK', '保护测试题库');
+    s.goToQuestion(2);
+    s.updateBlankAnswer(1, '乙');
+    s.submitQuestion();
+    assert.equal(hasSubmittedAnswer(s.snapshot()), true, 'S08: 多空填空一空非空可暂存');
+  }
+
+  // S09: 仅背题翻页不能暂存
+  {
+    const s = new PracticeSessionCore(makeHost());
+    s.start(retPool, ALL_QUESTION_TYPES, false, PRACTICE_MODE_INSTANT, 10, 'BANK', '保护测试题库', true);
+    s.nextQuestion();
+    s.nextQuestion();
+    assert.equal(hasSubmittedAnswer(s.snapshot()), false, 'S09: 仅背题翻页不能暂存');
+  }
+
+  // S10 & S11: 有效提交后保留其他题草稿，随机题序及选项种子恢复不变
+  {
+    const h = makeHost();
+    const s = new PracticeSessionCore(h);
+    s.start(retPool, ALL_QUESTION_TYPES, true, PRACTICE_MODE_INSTANT, 10, 'BANK', '保护测试题库');
+    const orderBefore = s.questions.map(q => q.id);
+    const seedBefore = s.optionShuffleSeed;
+    const firstQ = s.currentQuestion();
+    if (firstQ.type === QuestionType.SINGLE) { s.toggleAnswer('A', false); }
+    else if (firstQ.type === QuestionType.BLANK) { s.updateBlankAnswer(0, '甲'); }
+    else { s.updateTextAnswer('答'); }
+    s.submitQuestion();
+    s.nextQuestion();
+    const secondQ = s.currentQuestion();
+    if (secondQ.type === QuestionType.SINGLE) { s.toggleAnswer('B', false); }
+    else if (secondQ.type === QuestionType.BLANK) { s.updateBlankAnswer(0, '草稿'); }
+    else { s.updateTextAnswer('草稿'); }
+    const draftBefore = s.selectedAnswer.slice();
+    const snap = JSON.parse(JSON.stringify(s.snapshot()));
+    assert.equal(hasSubmittedAnswer(snap), true);
+    const resumed = new PracticeSessionCore(h);
+    assert.ok(resumed.restoreSnapshot(snap));
+    assert.deepEqual(resumed.questions.map(q => q.id), orderBefore, 'S11: 随机题序不变');
+    assert.equal(resumed.optionShuffleSeed, seedBefore, 'S11: 随机选项种子不变');
+    assert.deepEqual(resumed.selectedAnswer, draftBefore, 'S10: 恢复其他题草稿完整');
+  }
+
+  // S12: 批量交卷恢复（批次位置与提交状态不变）
+  {
+    const h = makeHost();
+    const s = new PracticeSessionCore(h);
+    s.start(retPool, ALL_QUESTION_TYPES, false, PRACTICE_MODE_BATCH, 2, 'BANK', '保护测试题库');
+    s.toggleAnswer('A', false);
+    assert.ok(s.submitBatch());
+    assert.ok(s.startNextBatchGroup());
+    s.updateBlankAnswer(0, '草稿一');
+    const snap = JSON.parse(JSON.stringify(s.snapshot()));
+    const resumed = new PracticeSessionCore(h);
+    assert.ok(resumed.restoreSnapshot(snap));
+    assert.equal(resumed.batchGroupStartIndex, 2, 'S12: 批次位置不变');
+    assert.equal(resumed.batchSubmitted, false, 'S12: 批次提交状态不变');
+    assert.equal(resumed.answerResults.size, 2, 'S12: 前一组判题结果保留');
+    assert.deepEqual(resumed.selectedAnswer, ['草稿一', ''], 'S12: 当前组草稿保留');
+  }
+
+  // S13: 暂存一小时后恢复，暂存时间不计入答题耗时
+  {
+    const h = makeHost();
+    const s = new PracticeSessionCore(h);
+    clock = 1760000000000;
+    s.start(retPool, ALL_QUESTION_TYPES, false, PRACTICE_MODE_INSTANT, 10, 'BANK', '保护测试题库');
+    clock += 90_000; // 答题 90 秒
+    s.toggleAnswer('A', false);
+    s.submitQuestion();
+    const savedSnap = JSON.parse(JSON.stringify(s.snapshot()));
+    assert.equal(savedSnap.elapsedMs, 90_000);
+    clock += 3600_000; // 暂存一小时
+    const resumed = new PracticeSessionCore(h);
+    assert.ok(resumed.restoreSnapshot(savedSnap));
+    const afterRestoreSnap = resumed.snapshot();
+    assert.equal(afterRestoreSnap.elapsedMs, 90_000, 'S13: 暂存一小时不计入耗时');
+  }
+
+  // S14: 旧版快照无 lastActiveAt 和 isCurrent 正常恢复并从 startedAt 兼容时间
+  {
+    const h = makeHost();
+    const s = new PracticeSessionCore(h);
+    clock = 1760000010000;
+    s.start(retPool, ALL_QUESTION_TYPES, false, PRACTICE_MODE_INSTANT, 10, 'BANK', '保护测试题库');
+    s.toggleAnswer('A', false);
+    s.submitQuestion();
+    const legacySnap = JSON.parse(JSON.stringify(s.snapshot()));
+    delete legacySnap.lastActiveAt;
+    delete legacySnap.isCurrent;
+    legacySnap.startedAt = 1759999000000;
+    legacySnap.elapsedMs = 15_000;
+    clock = 1760005000000;
+    const resumed = new PracticeSessionCore(h);
+    assert.ok(resumed.restoreSnapshot(legacySnap), 'S14: 旧快照恢复成功');
+    assert.equal(resumed.lastActiveAt, 1759999000000, 'S14: 重算 startedAt 前读取旧时间');
+    assert.equal(resumed.isCurrent, true, 'S14: 旧活动快照默认当前候选');
+    assert.equal(snapshotLastActiveAt({}), 0, 'S14: 缺失时间回退 0');
+  }
+
+  // S15: 调用 snapshot() 和自动保存、不产生实际变化的输入均不刷新活动时间；同毫秒操作严格递增
+  {
+    const h = makeHost();
+    const s = new PracticeSessionCore(h);
+    clock = 1760010000000;
+    s.start(retPool, ALL_QUESTION_TYPES, false, PRACTICE_MODE_INSTANT, 10, 'BANK', '保护测试题库');
+    const t0 = s.lastActiveAt;
+    clock += 5000;
+    const snap1 = s.snapshot();
+    const snap2 = s.snapshot();
+    assert.equal(snap1.lastActiveAt, t0, 'S15: snapshot 不刷新活动时间');
+    assert.equal(snap2.lastActiveAt, t0, 'S15: 连续 snapshot 不刷新活动时间');
+    // 边界重复翻页不改变题号 -> 不刷新活动时间
+    s.previousQuestion();
+    assert.equal(s.lastActiveAt, t0, 'S15: 题号未变不刷新活动时间');
+    // 同一毫秒连续真实操作严格递增
+    clock = t0;
+    s.nextQuestion();
+    const t1 = s.lastActiveAt;
+    s.toggleAnswer('A', false);
+    const t2 = s.lastActiveAt;
+    s.submitQuestion();
+    const t3 = s.lastActiveAt;
+    assert.ok(t1 > t0 && t2 > t1 && t3 > t2, 'S15: 同毫秒连续真实操作严格递增');
+    // 观察到远端更大时间后，下次本地操作必须严格高于远端最大时间
+    s.observeActiveAt(t3 + 60_000);
+    assert.equal(s.lastActiveAt, t3, '观察远端时间不改写当前 lastActiveAt');
+    s.nextQuestion();
+    assert.ok(s.lastActiveAt > t3 + 60_000, '本地新操作高于已观察远端最大时间');
+  }
+
+  // 排序稳定性（同时间按 sessionId 升序）与账号选择
+  {
+    const mkSnap = (sid, ts, current, answered = true) => ({
+      version: 1, sessionId: sid, revision: 'r-' + sid, questions: [{ id: 'rq1' }], keys: ['ret-bank#rq1'],
+      banks: { 'ret-bank#rq1': 'ret-bank' }, drafts: {}, index: 0, mode: PRACTICE_MODE_INSTANT,
+      resultKeys: answered ? ['ret-bank#rq1'] : [],
+      results: { questionResults: answered ? [{ userAnswer: ['A'], userBlankAnswers: [] }] : [] },
+      lastActiveAt: ts, isCurrent: current
+    });
+    const list = [
+      mkSnap('s-b', 100, false), mkSnap('s-a', 100, false),
+      mkSnap('s-c', 200, false), mkSnap('s-empty', 500, false, false),
+      mkSnap('s-cur-old', 300, true), mkSnap('s-cur-new', 400, true)
+    ];
+    const sel = selectAccountPractices(list, [], MAX_SAVED_PRACTICES);
+    assert.equal(sel.current.sessionId, 's-cur-new');
+    assert.deepEqual(sel.saved.map(x => x.sessionId), ['s-cur-old', 's-c', 's-a', 's-b']);
+    assert.deepEqual(sel.demotedIds, ['s-cur-old']);
+    assert.deepEqual(sel.unqualifiedIds, ['s-empty']);
+    const ret = computeSavedRetention(list, 's-cur-new', ['s-c'], 2);
+    assert.deepEqual(ret.saved.map(x => x.sessionId), ['s-cur-old', 's-a']);
+    assert.deepEqual(ret.evictedIds, ['s-b']);
+  }
+
+  console.log('练习保护 S01-S15 纯逻辑与快照自检：ALL PASS');
 }

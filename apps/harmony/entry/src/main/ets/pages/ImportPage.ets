@@ -1,3 +1,4 @@
+import { diagnostics, logFormat } from '../state/Diagnostics';
 /**
  * M3 导入面板：文件选择/粘贴文本 → 解码 → 解析 → 预览与手动修正 → 入库。
  * 文件解码走 importer/ImportDecoder.ets，解析走 importer/parser/QuizImportParser.ts，
@@ -15,6 +16,7 @@ import { ImportResult, ImportWarning } from '../importer/model/ImportModels';
 import { Option, Question, QuestionType, DEFAULT_BANK_GROUP_NAME } from '../domain/Models';
 import { cloneQuestion } from '../importer/model/MultiBlankSupport';
 import { QuizRepository } from '../state/QuizRepository';
+import { formatLatexDisplay } from '../state/LatexDisplayFormatter';
 import { parseQuickEditAnswer } from '../state/AnswerJudge';
 import { MisakaAiClient } from '../ai/MisakaAiClient';
 import { AiAnalysisSuggestion, AiReviewSuggestion, AiStreamCallback } from '../ai/AiTypes';
@@ -110,6 +112,7 @@ export struct ImportPage {
     const shared = takeSharedQuestionImport();
     this.sharedFileName = shared?.fileName ?? '';
     if (shared === null || shared.bytes === null) {
+      diagnostics.record('分享导入', '读取失败');
       this.statusText = shared?.error ?? '分享的文件已失效，请重新分享。';
       return;
     }
@@ -152,27 +155,45 @@ export struct ImportPage {
   }
 
   private async importFromBytes(bytes: ArrayBuffer, fileName: string, second?: SecondFilePayload): Promise<void> {
+    const format = logFormat(fileName);
+    const op = diagnostics.begin(this.sharedMode ? '分享导入' : '导入题库', format);
+    let result = '解码失败';
+    let count = 0;
+    try {
+      const ready = await this.decodeAndParse(bytes, fileName, second);
+      if (ready && this.result) {
+        count = this.result.questions.length;
+        result = count > 0 ? '完成' : '无有效题目';
+      } else if (this.sharedMode && this.shareClosed) { result = '取消'; }
+    } catch (err) {
+      result = '解析失败';
+      throw err as Error;
+    } finally { diagnostics.end(op, result, format, count); }
+  }
+
+  private async decodeAndParse(bytes: ArrayBuffer, fileName: string, second?: SecondFilePayload): Promise<boolean> {
     const outcome = await decodeImportFile(this.context(), bytes, fileName, this.sharedImageDir || undefined);
     if (this.sharedMode && this.shareClosed) {
-      return;
+      return false;
     }
     if (!outcome.ok || outcome.content === null) {
       this.statusText = outcome.userMessage.length > 0
         ? `${outcome.userMessage}${outcome.technicalMessage.length > 0 ? `（${outcome.technicalMessage}）` : ''}`
         : '文件解码失败';
       this.result = null;
-      return;
+      return false;
     }
     if (second !== undefined) {
       const secondOutcome = await decodeImportFile(this.context(), second.bytes, second.fileName);
       if (!secondOutcome.ok || secondOutcome.content === null) {
         this.statusText = secondOutcome.userMessage.length > 0 ? secondOutcome.userMessage : '答案文件解码失败';
-        return;
+        return false;
       }
       this.runParse(outcome.content, secondOutcome.content);
-      return;
+      return true;
     }
     this.runParse(outcome.content, null);
+    return true;
   }
 
   private runParse(content: ImportedContent, answers: ImportedContent | null): void {
@@ -529,6 +550,7 @@ export struct ImportPage {
       }
       const firstBytes = readUriBytes(uris[0]);
       if (firstBytes === null) {
+        diagnostics.record('导入题库', '读取失败', logFormat(baseNameOf(uris[0])));
         this.statusText = '文件读取失败';
         this.busy = false;
         return;
@@ -571,6 +593,8 @@ export struct ImportPage {
     const content = new ImportedContent();
     content.text = this.pasteText;
     this.runParse(content, null);
+    const count = this.result?.questions.length ?? 0;
+    diagnostics.record('导入题库', count ? '完成' : '无有效题目', logFormat('.txt'), count);
   }
 
   private removeQuestion(index: number): void {
@@ -727,19 +751,19 @@ export struct ImportPage {
         }
         .width('100%')
         if (suggestion.reason.length > 0) {
-          Text(`原因：${suggestion.reason}`)
+          Text(`原因：${formatLatexDisplay(suggestion.reason)}`)
             .fontSize(12)
             .fontColor(this.themeColors().TEXT)
             .width('100%')
         }
         if (suggestion.suggestion.length > 0) {
-          Text(`建议：${suggestion.suggestion}`)
+          Text(`建议：${formatLatexDisplay(suggestion.suggestion)}`)
             .fontSize(12)
             .fontColor(this.themeColors().TEXT_SUB)
             .width('100%')
         }
         Text(aiSuggestionApplySummary(suggestion).length > 0
-          ? `${canApplyAiSuggestion(suggestion) ? '可采纳' : '建议内容'}：${aiSuggestionApplySummary(suggestion)}`
+          ? `${canApplyAiSuggestion(suggestion) ? '可采纳' : '建议内容'}：${formatLatexDisplay(aiSuggestionApplySummary(suggestion))}`
           : (canApplyAiSuggestion(suggestion) ? '可采纳' : '需人工确认'))
           .fontSize(12)
           .fontColor(canApplyAiSuggestion(suggestion) ? this.themeColors().PRIMARY : this.themeColors().TEXT_TERTIARY)
@@ -805,7 +829,7 @@ export struct ImportPage {
           })
       }
       .width('100%')
-      Text(q.question)
+      Text(formatLatexDisplay(q.question))
         .fontSize(14)
         .maxLines(2)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -813,12 +837,12 @@ export struct ImportPage {
       if (q.type === QuestionType.SINGLE || q.type === QuestionType.MULTIPLE) {
         ForEach(q.options, (option: Option) => {
           Column({ space: 3 }) {
-            Text(`${option.key}. ${option.text}`)
+            Text(`${option.key}. ${formatLatexDisplay(option.text)}`)
               .fontSize(13)
               .fontColor(this.themeColors().TEXT)
               .width('100%')
             if (option.analysis.length > 0) {
-              Text(option.analysis)
+              Text(formatLatexDisplay(option.analysis))
                 .fontSize(12)
                 .fontColor(this.themeColors().TEXT_SUB)
                 .width('100%')
@@ -830,7 +854,7 @@ export struct ImportPage {
         }, (option: Option): string => option.key)
       }
       if (q.answer.length > 0) {
-        Text(`答案：${q.answer.join('、')}`)
+        Text(`答案：${formatLatexDisplay(q.answer.join('、'))}`)
           .fontSize(12)
           .fontColor(this.themeColors().GREEN)
           .width('100%')
@@ -841,7 +865,7 @@ export struct ImportPage {
           .width('100%')
       }
       if (q.analysis.trim().length > 0) {
-        Text(`总解析：${q.analysis}`)
+        Text(`总解析：${formatLatexDisplay(q.analysis)}`)
           .fontSize(12)
           .fontColor(this.themeColors().TEXT_SUB)
           .width('100%')
@@ -967,7 +991,7 @@ export struct ImportPage {
             if (this.isEditorChoice()) {
               ForEach(this.editOptions, (option: Option) => {
                 if ((this.editAiSuggestion?.optionAnalysisForKey(option.key) ?? '').length > 0) {
-                  Text(`${option.key} 项：${this.editAiSuggestion?.optionAnalysisForKey(option.key) ?? ''}`)
+                  Text(`${option.key} 项：${formatLatexDisplay(this.editAiSuggestion?.optionAnalysisForKey(option.key) ?? '')}`)
                     .fontSize(12)
                     .fontColor(this.themeColors().TEXT_SUB)
                     .width('100%')
@@ -975,7 +999,7 @@ export struct ImportPage {
               }, (option: Option): string => option.key)
             }
             if (this.editAiSuggestion.analysis.length > 0) {
-              Text(`总解析：${this.editAiSuggestion.analysis}`)
+              Text(`总解析：${formatLatexDisplay(this.editAiSuggestion.analysis)}`)
                 .fontSize(12)
                 .fontColor(this.themeColors().TEXT_SUB)
                 .width('100%')

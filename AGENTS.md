@@ -22,6 +22,10 @@
 
 ## 模块路径补充
 
+- 安卓原生版追平鸿蒙的计划从 [总索引](docs/native/实施方案/README.md) 进入。功能对照表列出两端代码入口和验收编号。安卓 native 源码在 `apps/android/app/src/native/java/com/yiqiu/misakaquiz/`。
+
+- 鸿蒙诊断日志：`state/Diagnostics.ts` 定义事件、队列和导出，`state/LogFiles.ets` 管理独立文件。`pages/DataManagerPage.ets` 提供查看和清空入口。
+
 - 鸿蒙列表搜索用 `pages/common/QuizListSearch.ets` 和 `state/QuestionSearch.ts`。题卡通过 `pages/common/ReviewListSource.ets` 按需创建。收藏夹和错题本单独保留练习范围。
 
 - 鸿蒙待做笔记：`state/PendingNotes.ts` 关联原题和排序，`QuizRepository.ets` 负责保存。`pages/PracticePage.ets` 标记，`pages/NotebookPage.ets` 回看和完成。同步键为 `note:`。
@@ -34,8 +38,9 @@
 
 - 鸿蒙题库分组：`entry/src/main/ets/state/BankGroups.ts` 处理归组、同名和进度。`pages/common/BankGroupPicker.ets` 供题库管理和导入页共用。
 
-- 鸿蒙练习和云同步共用 `state/PracticeData.ts`。题图读写和摘要在 `state/ImageFiles.ets`。仓库、旧存档和题图回归见 `test/harmony-parser-regression/repository.mjs`。
+- 鸿蒙练习和云同步共用 `state/PracticeData.ts` 与 `state/PracticeRetention.ts`（统一暂存上限 `MAX_SAVED_PRACTICES = 5`、有效提交判断、排序淘汰与账号当前练习选择）。题图读写和摘要在 `state/ImageFiles.ets`。仓库、旧存档和题图回归见 `test/harmony-parser-regression/repository.mjs`。
 - 鸿蒙系统分享导入：`entryability/EntryAbility.ets` 接收 Want，`importer/SharedQuestionImport.ets` 读取文件，`pages/SharedImportPage.ets` 复用 `ImportPage.ets`。
+- 鸿蒙存储管理：`state/StorageUsage.ts` 负责字节统计、无主/临时判定与 AI 缓存按库聚合，`state/StorageFiles.ets` 对接 `storageStatistics` 与沙箱文件扫描清理，`pages/DataManagerPage.ets` 与 `pages/StorageDetailPage.ets` 提供统计与清理界面（自检见 `test/harmony-parser-regression/storage-usage.mjs`）。
 
 ## 已核实的命令
 

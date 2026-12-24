@@ -6,6 +6,7 @@ import { ReviewListSource } from './common/ReviewListSource';
 import { QuizListSearch, SearchPracticeHeader } from './common/QuizListSearch';
 import { matchesListQuestion, searchTokens } from '../state/QuestionSearch';
 import { router } from '@kit.ArkUI';
+import { common } from '@kit.AbilityKit';
 import { QuizRepository, WrongBookSmartReviewSummary } from '../state/QuizRepository';
 import {
   WrongQuestionEntry, WrongStatus, Question, QuestionType, QuizBank
@@ -17,6 +18,9 @@ import {
   WRONG_BOOK_SCOPE_CURRENT_BANK, WRONG_BOOK_SCOPE_ALL_BANKS, WRONG_BOOK_SCOPE_GROUP, WRONG_BOOK_SCOPE_BANK
 } from '../state/WrongBookOps';
 import { hasStructuredAnswers, expectedAnswerText } from '../importer/model/MultiBlankSupport';
+import { formatLatexDisplay } from '../state/LatexDisplayFormatter';
+import { AiSingleQuestionCache } from '../ai/AiSingleQuestionCache';
+import { AiQuestionCacheSheet, aiCacheSummaryLabel } from './common/AiQuestionCacheView';
 import {
   MisakaColors, PillButton, SmallChip, StatusChip, TypeBadge, InfoNotice, SettingToggleRow,
   TYPE_COMPACT_LABELS, formatShortTimestamp
@@ -40,6 +44,7 @@ struct WrongBookPage {
   private tokens: string[] = [];
   @State searchCount: number = -1;
   private revision: number = 0;
+  private launchingPractice: boolean = false;
   @State filteredCount: number = 0;
   @State sheetTick: number = 0;
   @State filter: string = WRONG_FILTER_NOT_MASTERED;
@@ -48,8 +53,12 @@ struct WrongBookPage {
   @State reciteMode: boolean = this.repo.settings.practiceReciteModeEnabled;
   @State showScopeSheet: boolean = false;
   @State expandedScopeGroups: string[] = [];
+  @State showAiSheet: boolean = false;
+  @State aiSheetEntry: WrongQuestionEntry | null = null;
+  @State aiSheetTick: number = 0;
 
   onPageShow(): void {
+    this.launchingPractice = false;
     // 从练习返回时，同一题的作答或题干可能已经改变。
     this.revision++;
     this.refresh();
@@ -112,16 +121,33 @@ struct WrongBookPage {
     return `正确答案：${text.length > 0 ? text : '未识别答案'}`;
   }
 
+  private cacheFilesDir(): string {
+    const fromRepo = this.repo.filesDir();
+    if (fromRepo.length > 0) {
+      return fromRepo;
+    }
+    const host = this.getUIContext().getHostContext() as common.UIAbilityContext | undefined;
+    return host !== undefined ? host.filesDir : '';
+  }
+
+  private aiSummaryLabel(bankId: string, question: Question): string {
+    return aiCacheSummaryLabel(AiSingleQuestionCache.summary(this.cacheFilesDir(), bankId, question));
+  }
+
   private startFilteredPractice(): void {
+    if (this.launchingPractice) { return; }
     if (this.repo.startWrongBookPractice(this.practiceEntries, this.reciteMode, '错题本',
       this.sort === WRONG_SORT_RANDOM, this.reciteMode)) {
-      router.pushUrl({ url: 'pages/PracticePage' });
+      this.launchingPractice = true;
+      router.pushUrl({ url: 'pages/PracticePage' }).catch((): void => { this.launchingPractice = false; });
     }
   }
 
   private startTodayReview(): void {
+    if (this.launchingPractice) { return; }
     if (this.repo.startTodayWrongBookReview()) {
-      router.pushUrl({ url: 'pages/PracticePage' });
+      this.launchingPractice = true;
+      router.pushUrl({ url: 'pages/PracticePage' }).catch((): void => { this.launchingPractice = false; });
     }
   }
 
@@ -188,6 +214,15 @@ struct WrongBookPage {
       }
       .width('100%')
       .padding(16)
+      // ponytail: 同一节点链两个 bindSheet 时第一个打不开，拆到标题栏稳定节点挂 AI 记录弹层
+      .bindSheet($$this.showAiSheet, this.aiCacheSheet(), {
+        backgroundColor: this.themeColors().BG,
+        height: SheetSize.LARGE,
+        dragBar: true,
+        onDisappear: (): void => {
+          this.showAiSheet = false;
+        }
+      })
 
       QuizListSearch({ resultCount: this.searchCount, onQuery: (query: string): void => {
         this.tokens = searchTokens(query);
@@ -411,18 +446,18 @@ struct WrongBookPage {
         TypeBadge({ type: entry.question.type })
         StatusChip({ label: entry.bankName })
       }
-      Text(`${entry.question.number}. ${entry.question.question}`)
+      Text(`${entry.question.number}. ${formatLatexDisplay(entry.question.question)}`)
         .fontSize(15)
         .fontWeight(FontWeight.Medium)
         .maxLines(4)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
         .width('100%')
-      Text(this.correctAnswerText(entry.question))
+      Text(formatLatexDisplay(this.correctAnswerText(entry.question)))
         .fontSize(13)
         .fontColor(this.themeColors().TEXT_SUB)
         .width('100%')
       if (!entry.lastWrongJudgeRepaired) {
-        Text(`上次答案：${entry.lastAnswer.length > 0 ? entry.lastAnswer.join(' / ') : '未作答'}`)
+        Text(`上次答案：${entry.lastAnswer.length > 0 ? formatLatexDisplay(entry.lastAnswer.join(' / ')) : '未作答'}`)
           .fontSize(13)
           .fontColor(this.themeColors().TEXT_SUB)
           .width('100%')
@@ -443,12 +478,31 @@ struct WrongBookPage {
         } })
       }
       .width('100%')
-      Row() {
+      Row({ space: 10 }) {
         PillButton({ label: '打开本题', primary: false, isEnabled: true, grow: false, onTap: (): void => {
+          if (this.launchingPractice) { return; }
           if (this.repo.openWrongQuestion(entry, this.reciteMode)) {
-            router.pushUrl({ url: 'pages/PracticePage' });
+            this.launchingPractice = true;
+            router.pushUrl({ url: 'pages/PracticePage' }).catch((): void => { this.launchingPractice = false; });
           }
         } })
+        if (this.aiSummaryLabel(entry.bankId, entry.question).length > 0) {
+          Row() {
+            PillButton({
+              label: this.aiSummaryLabel(entry.bankId, entry.question),
+              primary: false,
+              isEnabled: true,
+              grow: false,
+              onTap: (): void => {
+                this.getUIContext().getFocusController().clearFocus();
+                this.aiSheetEntry = entry;
+                this.aiSheetTick += 1;
+                this.showAiSheet = true;
+              }
+            })
+          }
+          .layoutWeight(1)
+        }
       }
       .width('100%')
     }
@@ -456,6 +510,22 @@ struct WrongBookPage {
     .backgroundColor(this.themeColors().CARD)
     .borderRadius(14)
     .width('100%')
+  }
+
+  @Builder
+  aiCacheSheet() {
+    if (this.aiSheetEntry !== null) {
+      AiQuestionCacheSheet({
+        filesDir: this.cacheFilesDir(),
+        bankId: this.aiSheetEntry.bankId,
+        bankName: this.aiSheetEntry.bankName,
+        question: this.aiSheetEntry.question,
+        sheetTick: this.aiSheetTick,
+        onClose: (): void => {
+          this.showAiSheet = false;
+        }
+      })
+    }
   }
 
   @Builder

@@ -384,7 +384,7 @@ export class ExamSessionCore {
     }
     this.host.addRecord(record);
     this.lastRecord = record;
-    this.host.persist();
+    this.host.persist('交卷');
     const outcome = new ExamSubmitOutcome();
     outcome.summary = summary;
     outcome.detailResults = detailResults;

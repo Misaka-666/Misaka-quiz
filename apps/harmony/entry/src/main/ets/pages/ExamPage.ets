@@ -8,6 +8,7 @@ import { Question, QuestionType, QuestionImage } from '../domain/Models';
 import { hasStructuredAnswers } from '../importer/model/MultiBlankSupport';
 import { ExamSessionCore } from '../state/ExamSessionCore';
 import { PracticeDisplayOption } from '../state/OptionShuffle';
+import { formatLatexDisplay } from '../state/LatexDisplayFormatter';
 import { handleQuestionPageKey } from './common/QuestionPageKeys';
 import { QuestionSplit } from './common/QuestionSplit';
 import {
@@ -192,7 +193,7 @@ struct ExamPage {
         ForEach(this.exam.questions, (question: Question, index: number) => {
           if (index === this.exam.index) {
             Column({ space: 14 }) {
-              Text(question.question)
+              Text(formatLatexDisplay(question.question))
                 .fontSize(this.repo.settings.questionFontSizeSp())
                 .lineHeight(this.repo.settings.questionLineHeightSp())
                 .width('100%')

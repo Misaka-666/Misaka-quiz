@@ -6,10 +6,14 @@ import { ReviewListSource } from './common/ReviewListSource';
 import { QuizListSearch, SearchPracticeHeader } from './common/QuizListSearch';
 import { matchesListQuestion, searchTokens } from '../state/QuestionSearch';
 import { router } from '@kit.ArkUI';
+import { common } from '@kit.AbilityKit';
 import { QuizRepository } from '../state/QuizRepository';
 import { ALL_QUESTION_TYPES } from '../state/PracticeSessionCore';
 import { FavoriteQuestionEntry, Option, Question, QuizBank, DEFAULT_BANK_GROUP_NAME } from '../domain/Models';
 import { hasStructuredAnswers, expectedAnswerText } from '../importer/model/MultiBlankSupport';
+import { formatLatexDisplay } from '../state/LatexDisplayFormatter';
+import { AiSingleQuestionCache } from '../ai/AiSingleQuestionCache';
+import { AiQuestionCacheSheet, aiCacheSummaryLabel } from './common/AiQuestionCacheView';
 import {
   MisakaColors, PillButton, SettingToggleRow, SmallChip, StatusChip, TypeBadge, TYPE_COMPACT_LABELS, formatShortTimestamp,
   OptionAnalysisText
@@ -33,6 +37,7 @@ struct FavoritePage {
   private tokens: string[] = [];
   @State searchCount: number = -1;
   private revision: number = 0;
+  private launchingPractice: boolean = false;
   @State filteredCount: number = 0;
   @State sheetTick: number = 0;
   @State favGroupFilter: string | null = null;
@@ -42,8 +47,12 @@ struct FavoritePage {
   @State reciteMode: boolean = this.repo.settings.practiceReciteModeEnabled;
   @State showGroupSheet: boolean = false;
   @State expandedGroups: string[] = [];
+  @State showAiSheet: boolean = false;
+  @State aiSheetEntry: FavoriteQuestionEntry | null = null;
+  @State aiSheetTick: number = 0;
 
   onPageShow(): void {
+    this.launchingPractice = false;
     // 从练习返回时，同一题的作答或题干可能已经改变。
     this.revision++;
     this.refresh();
@@ -119,9 +128,24 @@ struct FavoritePage {
     return text.length > 0 ? text : '未识别答案';
   }
 
+  private cacheFilesDir(): string {
+    const fromRepo = this.repo.filesDir();
+    if (fromRepo.length > 0) {
+      return fromRepo;
+    }
+    const host = this.getUIContext().getHostContext() as common.UIAbilityContext | undefined;
+    return host !== undefined ? host.filesDir : '';
+  }
+
+  private aiSummaryLabel(bankId: string, question: Question): string {
+    return aiCacheSummaryLabel(AiSingleQuestionCache.summary(this.cacheFilesDir(), bankId, question));
+  }
+
   private startPractice(): void {
+    if (this.launchingPractice) { return; }
     if (this.repo.startFavoritePractice(this.practiceEntries, this.randomize, this.reciteMode)) {
-      router.pushUrl({ url: 'pages/PracticePage' });
+      this.launchingPractice = true;
+      router.pushUrl({ url: 'pages/PracticePage' }).catch((): void => { this.launchingPractice = false; });
     }
   }
 
@@ -154,6 +178,15 @@ struct FavoritePage {
       }
       .width('100%')
       .padding(16)
+      // ponytail: 同一节点链两个 bindSheet 时第一个打不开，拆到标题栏稳定节点挂 AI 记录弹层
+      .bindSheet($$this.showAiSheet, this.aiCacheSheet(), {
+        backgroundColor: this.themeColors().BG,
+        height: SheetSize.LARGE,
+        dragBar: true,
+        onDisappear: (): void => {
+          this.showAiSheet = false;
+        }
+      })
 
       QuizListSearch({ resultCount: this.searchCount, onQuery: (query: string): void => {
         this.tokens = searchTokens(query);
@@ -299,20 +332,20 @@ struct FavoritePage {
           })
       }
       .width('100%')
-      Text(`${entry.question.number}. ${entry.question.question}`)
+      Text(`${entry.question.number}. ${formatLatexDisplay(entry.question.question)}`)
         .fontSize(15)
         .fontWeight(FontWeight.Medium)
         .maxLines(4)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
         .width('100%')
-      Text(`正确答案：${this.correctAnswerText(entry.question)}`)
+      Text(`正确答案：${formatLatexDisplay(this.correctAnswerText(entry.question))}`)
         .fontSize(13)
         .fontColor(this.themeColors().TEXT_SUB)
         .width('100%')
       if (entry.question.options.some((option: Option): boolean => option.analysis.trim().length > 0)) {
         ForEach(entry.question.options, (option: Option) => {
           Column({ space: 3 }) {
-            Text(`${option.key}. ${option.text}`)
+            Text(`${option.key}. ${formatLatexDisplay(option.text)}`)
               .fontSize(13)
               .fontColor(this.themeColors().TEXT)
               .width('100%')
@@ -322,16 +355,49 @@ struct FavoritePage {
         }, (option: Option): string => option.key)
       }
       if (entry.question.analysis.trim().length > 0) {
-        Text(`总解析：${entry.question.analysis}`)
+        Text(`总解析：${formatLatexDisplay(entry.question.analysis)}`)
           .fontSize(12)
           .fontColor(this.themeColors().TEXT_SUB)
           .width('100%')
+      }
+      if (this.aiSummaryLabel(entry.bankId, entry.question).length > 0) {
+        Row() {
+          PillButton({
+            label: this.aiSummaryLabel(entry.bankId, entry.question),
+            primary: false,
+            isEnabled: true,
+            grow: false,
+            onTap: (): void => {
+              this.getUIContext().getFocusController().clearFocus();
+              this.aiSheetEntry = entry;
+              this.aiSheetTick += 1;
+              this.showAiSheet = true;
+            }
+          })
+        }
+        .width('100%')
       }
     }
     .padding(12)
     .backgroundColor(this.themeColors().CARD)
     .borderRadius(14)
     .width('100%')
+  }
+
+  @Builder
+  aiCacheSheet() {
+    if (this.aiSheetEntry !== null) {
+      AiQuestionCacheSheet({
+        filesDir: this.cacheFilesDir(),
+        bankId: this.aiSheetEntry.bankId,
+        bankName: this.aiSheetEntry.bankName,
+        question: this.aiSheetEntry.question,
+        sheetTick: this.aiSheetTick,
+        onClose: (): void => {
+          this.showAiSheet = false;
+        }
+      })
+    }
   }
 
   @Builder

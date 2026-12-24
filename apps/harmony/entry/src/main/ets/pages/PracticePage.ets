@@ -17,19 +17,21 @@ import { practiceDisplayOptions, PracticeDisplayOption, practiceAnswersForDispla
 import { AiProfile } from '../ai/AiProfiles';
 import { AiProfileList } from './common/AiProfileList';
 import { MisakaAiClient } from '../ai/MisakaAiClient';
-import { parseAiAnswerMarkdown } from '../ai/AiAnswerMarkdown';
-import { aiAnalysisParagraphs } from '../ai/AiAnalysisParagraphs';
+import { formatLatexDisplay } from '../state/LatexDisplayFormatter';
 import { AiSingleQuestionAnalysis, AiStreamCallback } from '../ai/AiTypes';
-import { aiDisplayQuestionWithAnswer, aiConfidenceLabel } from '../ai/AiSuggestions';
+import { aiDisplayQuestionWithAnswer } from '../ai/AiSuggestions';
 import { appendAiReasoningPreview } from '../ai/AiSse';
 import { AiSingleQuestionCache } from '../ai/AiSingleQuestionCache';
-import { AiQuestionTurn, isCompleteSingleQuestionAnalysis, singleQuestionAiCacheKey } from '../ai/AiSingleQuestionCacheCodec';
+import {
+  AiQuestionTurn, displayOptionOrderCode, formatDisplayOrderDiffNote, formatFallbackAnalysisNote,
+  isCompleteSingleQuestionAnalysis, singleQuestionAiQuestionKey
+} from '../ai/AiSingleQuestionCacheCodec';
 import { handleQuestionPageKey } from './common/QuestionPageKeys';
 import { QuestionSplit } from './common/QuestionSplit';
-import { AiAnswerMarkdownView } from './common/AiAnswerMarkdownView';
+import { AiSingleAnalysisCard, AiTurnCard } from './common/AiQuestionCacheView';
 import {
-  MisakaColors, TypeBadge, PillButton, ChoiceCard, AnswerResultBlock, InfoNotice, StatusChip, AiReasoningLine,
-  OptionAnalysisText, QUESTION_TWO_PANE_QUERY
+  MisakaColors, TypeBadge, PillButton, ChoiceCard, AnswerResultBlock, InfoNotice, AiReasoningLine,
+  QUESTION_TWO_PANE_QUERY
 } from './common/QuizWidgets';
 
 @Entry
@@ -59,12 +61,14 @@ struct PracticePage {
   @State wideColumns: number = 6;
   // M8 AI 单题分析 + 问 AI（随题目切换重置）
   @State aiQuestionAnalysis: AiSingleQuestionAnalysis | null = null;
+  @State aiAnalysisCacheNote: string = '';
   @State aiQuestionError: string = '';
   @State aiSelectedProfile: AiProfile = new AiProfile();
   @State showAiProfiles: boolean = false;
   @State aiQuestionLoading: boolean = false;
   @State aiQuestionReasoning: string = '';
-  @State freeAskExpanded: boolean = false;
+  @State freeAskHistoryCollapsed: boolean = false;
+  @State freeAskComposerOpen: boolean = false;
   @State freeAskInput: string = '';
   @State freeAskHistory: AiQuestionTurn[] = [];
   @State freeAskError: string = '';
@@ -91,10 +95,12 @@ struct PracticePage {
       this.aiStateKey = this.sessionKey();
       this.aiRequestGeneration += 1;
       this.aiQuestionAnalysis = null;
+      this.aiAnalysisCacheNote = '';
       this.aiQuestionError = '';
       this.aiQuestionLoading = false;
       this.aiQuestionReasoning = '';
-      this.freeAskExpanded = false;
+      this.freeAskHistoryCollapsed = false;
+      this.freeAskComposerOpen = false;
       this.freeAskInput = '';
       this.freeAskHistory = [];
       this.freeAskError = '';
@@ -150,6 +156,7 @@ struct PracticePage {
         if (requestKey !== this.sessionKey() || requestGeneration !== this.aiRequestGeneration) { return; }
         if (valid) {
           this.aiQuestionAnalysis = analysis;
+          this.aiAnalysisCacheNote = '';
           this.aiQuestionError = '';
         } else {
           this.aiQuestionError = 'AI 未返回有效解析。';
@@ -182,15 +189,19 @@ struct PracticePage {
     if (question === null) {
       return;
     }
+    const bankId = this.session.bankIdAt(this.session.index);
+    const questionSnapshot = cloneQuestion(question);
     const display = this.currentDisplayOptions();
-    const key = singleQuestionAiCacheKey(this.session.bankIdAt(this.session.index), question, display, this.currentAiUserAnswer());
+    const displayOrder = displayOptionOrderCode(display);
+    const key = singleQuestionAiQuestionKey(bankId, questionSnapshot);
     const filesDir = this.cacheFilesDir();
     const config = this.repo.aiProfiles.connection;
     const id = util.generateRandomUUID(true);
-    if (!AiSingleQuestionCache.saveTurn(filesDir, key, new AiQuestionTurn(id, text, '', config.model))) {
+    if (!AiSingleQuestionCache.saveTurn(filesDir, key, new AiQuestionTurn(id, text, '', config.model, displayOrder))) {
       this.freeAskError = '问题未能保存，请重试。';
       return;
     }
+    this.freeAskHistoryCollapsed = false;
     this.freeAskLoading = true;
     this.freeAskError = '';
     this.freeAskStream = '';
@@ -204,10 +215,10 @@ struct PracticePage {
         if (requestKey !== this.sessionKey() || requestGeneration !== this.aiRequestGeneration) { return; }
         this.freeAskStream = cumulative;
       }, (_full: string): void => {
-      }), this.repo.settings.aiTimeoutSeconds, this.session.bankIdAt(this.session.index),
+      }), this.repo.settings.aiTimeoutSeconds, bankId,
       this.session.currentSourceBank()?.name ?? '原题库')
       .then((full: string): void => {
-        const turn = new AiQuestionTurn(id, text, full, config.model);
+        const turn = new AiQuestionTurn(id, text, full, config.model, displayOrder);
         const hasReply = full.trim().length > 0;
         const saved = hasReply && AiSingleQuestionCache.saveTurn(filesDir, key, turn);
         if (requestKey !== this.sessionKey() || requestGeneration !== this.aiRequestGeneration) { return; }
@@ -249,9 +260,13 @@ struct PracticePage {
 
   private restoreAskHistory(changedKey: string = ''): void {
     const question = this.session.currentQuestion();
-    if (question === null || !this.freeAskExpanded || !this.canShowAiPanels()) { return; }
-    const key = singleQuestionAiCacheKey(this.session.bankIdAt(this.session.index), question,
-      this.currentDisplayOptions(), this.currentAiUserAnswer());
+    if (question === null || !this.canShowAiPanels()) {
+      if (changedKey.length === 0) {
+        this.freeAskHistory = [];
+      }
+      return;
+    }
+    const key = singleQuestionAiQuestionKey(this.session.bankIdAt(this.session.index), question);
     if (changedKey.length === 0 || changedKey === key) {
       this.freeAskHistory = AiSingleQuestionCache.history(this.cacheFilesDir(), key);
     }
@@ -260,20 +275,34 @@ struct PracticePage {
   private restoreCachedAiForCurrent(): void {
     if (!this.canShowAiPanels()) {
       this.aiQuestionAnalysis = null;
+      this.aiAnalysisCacheNote = '';
+      this.freeAskHistory = [];
       return;
     }
     const question = this.session.currentQuestion();
     if (question === null) {
       this.aiQuestionAnalysis = null;
+      this.aiAnalysisCacheNote = '';
+      this.freeAskHistory = [];
       return;
     }
-    this.aiQuestionAnalysis = AiSingleQuestionCache.load(
+    const displayOptions = this.currentDisplayOptions();
+    const userAnswer = this.currentAiUserAnswer();
+    const loaded = AiSingleQuestionCache.loadWithFallback(
       this.cacheFilesDir(),
       this.session.bankIdAt(this.session.index),
       question,
-      this.currentDisplayOptions(),
-      this.currentAiUserAnswer()
+      displayOptions,
+      userAnswer
     );
+    if (loaded !== null) {
+      this.aiQuestionAnalysis = loaded.analysis;
+      this.aiAnalysisCacheNote = formatFallbackAnalysisNote(question, displayOptions, loaded, userAnswer);
+    } else {
+      this.aiQuestionAnalysis = null;
+      this.aiAnalysisCacheNote = '';
+    }
+    this.restoreAskHistory();
   }
 
   private isSubmittedNow(): boolean {
@@ -360,18 +389,45 @@ struct PracticePage {
     this.bump();
   }
 
-  private submitCurrent(allowAutoNext: boolean = true): void {
-    if (this.autoNextTimer >= 0) {
-      clearTimeout(this.autoNextTimer);
-      this.autoNextTimer = -1;
+  private showEditError(message: string): void {
+    if (message.length === 0) { return; }
+    try {
+      this.getUIContext().getPromptAction().showToast({ message });
+    } catch (_err) {
+      // 页面已退出时无法显示提示，原提交仍然有效。
     }
+  }
+
+  private toggleAnswerEdit(): void {
+    this.cancelAutoNext();
+    if (this.session.isEditingAnswer()) {
+      this.session.cancelAnswerEdit();
+    } else {
+      const error = this.session.beginAnswerEdit();
+      if (error.length > 0) {
+        this.showEditError(error);
+        return;
+      }
+    }
+    this.syncTextMirrors();
+    this.resetAiIfQuestionChanged(true);
+    this.bump();
+  }
+
+  private submitCurrent(allowAutoNext: boolean = true): void {
+    this.cancelAutoNext();
     if (this.isSubmittedNow()) {
       return;
     }
     const result = this.session.submitQuestion();
+    if (result === null) {
+      this.showEditError(this.session.answerEditError());
+      this.bump();
+      return;
+    }
     this.restoreCachedAiForCurrent();
     this.bump();
-    if (allowAutoNext && result !== null && result.correct && this.repo.settings.practiceAutoNextEnabled) {
+    if (allowAutoNext && result.correct && this.repo.settings.practiceAutoNextEnabled) {
       const submittedKey = this.session.currentSessionKey();
       this.autoNextTimer = setTimeout((): void => {
         this.autoNextTimer = -1;
@@ -383,7 +439,7 @@ struct PracticePage {
   }
 
   private onOptionTap(option: PracticeDisplayOption): void {
-      const question = this.session.currentQuestion();
+    const question = this.session.currentQuestion();
     if (question === null) {
       return;
     }
@@ -422,7 +478,7 @@ struct PracticePage {
   }
 
   private tryExit(): void {
-    if (this.repo.persist()) { router.back(); }
+    if (this.repo.leavePracticePage()) { router.back(); }
   }
 
   onBackPress(): boolean {
@@ -432,8 +488,11 @@ struct PracticePage {
 
   onPageShow(): void {
     this.pageVisible = true;
+    this.repo.setPracticePageActive(true);
     if (!this.aiQuestionLoading && this.aiQuestionAnalysis === null && this.aiQuestionError.length === 0) {
       this.restoreCachedAiForCurrent();
+    } else if (!this.freeAskLoading && this.freeAskHistory.length === 0) {
+      this.restoreAskHistory();
     }
   }
 
@@ -622,6 +681,7 @@ struct PracticePage {
       return;
     }
     if (!this.repo.preparePracticeView()) { router.back(); return; }
+    this.repo.setPracticePageActive(true);
     this.aiSelectedProfile = this.repo.aiProfiles.current();
     AiSingleQuestionCache.onHistoryChanged = (key: string): void => { this.restoreAskHistory(key); };
     this.repo.onNotesReloaded = (): void => { this.noteTick++; };
@@ -638,6 +698,7 @@ struct PracticePage {
   }
 
   aboutToDisappear(): void {
+    this.repo.setPracticePageActive(false);
     AiSingleQuestionCache.onHistoryChanged = (_key: string): void => {};
     this.repo.onNotesReloaded = (): void => {};
     this.aiRequestGeneration += 1;
@@ -1030,91 +1091,82 @@ struct PracticePage {
           InfoNotice({ text: `AI 分析失败：${this.aiQuestionError}`, warning: true })
         }
         if (this.aiQuestionAnalysis !== null) {
+          AiSingleAnalysisCard({
+            suggestedAnswer: this.aiQuestionAnalysis.suggestedAnswer,
+            hasLocalMatch: this.aiQuestionAnalysis.matchesLocalAnswer !== null,
+            matchesLocal: this.aiQuestionAnalysis.matchesLocalAnswer === true,
+            analysisText: this.aiQuestionAnalysis.analysis,
+            confidence: this.aiQuestionAnalysis.confidence,
+            needsReview: this.aiQuestionAnalysis.needsReview,
+            warning: this.aiQuestionAnalysis.warning,
+            sourceModel: this.aiQuestionAnalysis.sourceModel,
+            cacheNote: this.aiAnalysisCacheNote,
+            optionAnalyses: this.aiQuestionAnalysis.optionAnalyses,
+            displayOptions: displayOptions
+          })
+        }
+
+        if (this.freeAskHistory.length > 0) {
           Column({ space: 8 }) {
-            Row({ space: 10 }) {
-              Text('AI 参考分析')
+            Row({ space: 8 }) {
+              Text(`问 AI 记录（${this.freeAskHistory.length}）`)
                 .fontSize(15)
                 .fontWeight(FontWeight.Medium)
                 .fontColor(this.themeColors().TEXT)
               Blank()
-              StatusChip({ label: aiConfidenceLabel(this.aiQuestionAnalysis.confidence), tone: 'primary' })
+              Text(this.freeAskHistoryCollapsed ? '展开' : '收起')
+                .fontSize(13)
+                .fontColor(this.themeColors().PRIMARY)
+                .padding({ left: 8, top: 4, bottom: 4 })
+                .onClick((): void => {
+                  this.freeAskHistoryCollapsed = !this.freeAskHistoryCollapsed;
+                })
             }
             .width('100%')
-            if (this.aiQuestionAnalysis.sourceModel) {
-              Text(this.aiQuestionAnalysis.sourceModel).fontSize(12).fontColor(this.themeColors().TEXT_SUB)
+            if (!this.freeAskHistoryCollapsed) {
+              ForEach(this.freeAskHistory, (turn: AiQuestionTurn) => {
+                AiTurnCard({
+                  prompt: turn.prompt,
+                  reply: turn.reply,
+                  sourceModel: turn.sourceModel,
+                  orderNote: formatDisplayOrderDiffNote(turn.displayOrder, displayOptions),
+                  pendingHint: !this.freeAskLoading
+                })
+              }, (turn: AiQuestionTurn): string =>
+                `${turn.id}-${turn.reply.length}-${turn.displayOrder}`)
             }
-            Text(`参考答案：${this.aiQuestionAnalysis.suggestedAnswer}`)
-              .fontSize(14)
-              .fontColor(this.themeColors().TEXT)
-              .width('100%')
-            if (this.aiQuestionAnalysis.matchesLocalAnswer !== null) {
-              Text(this.aiQuestionAnalysis.matchesLocalAnswer ? '与题库答案：一致' : '与题库答案：可能不一致，建议人工确认')
-                .fontSize(12)
-                .fontColor(this.aiQuestionAnalysis.matchesLocalAnswer ? this.themeColors().PRIMARY : this.themeColors().RED)
-                .width('100%')
-            }
-            if (this.aiQuestionAnalysis.needsReview) {
-              Text('需要人工确认')
-                .fontSize(12)
-                .fontWeight(FontWeight.Medium)
-                .fontColor(this.themeColors().RED)
-                .width('100%')
-            }
-            ForEach(displayOptions, (option: PracticeDisplayOption) => {
-              if (this.aiQuestionAnalysis !== null &&
-                this.aiQuestionAnalysis.optionAnalysisForKey(option.displayKey).length > 0) {
-                Column({ space: 3 }) {
-                  Text(`${option.displayKey}. ${option.text}`)
-                    .fontSize(14)
-                    .fontColor(this.themeColors().TEXT)
-                    .width('100%')
-                  OptionAnalysisText({ reason: this.aiQuestionAnalysis.optionAnalysisForKey(option.displayKey) })
-                }
-                .width('100%')
-              }
-            }, (option: PracticeDisplayOption): string => option.displayKey)
-            if (this.aiQuestionAnalysis.analysis.trim().length > 0) {
-              Divider().color(this.themeColors().BORDER).strokeWidth(1).margin({ top: 8 })
-              Text('总解析')
-                .fontSize(15)
-                .fontWeight(600)
-                .fontColor(this.themeColors().PRIMARY)
-              Column({ space: 10 }) {
-                ForEach(aiAnalysisParagraphs(this.aiQuestionAnalysis.analysis), (paragraph: string) => {
-                  Text(paragraph)
-                    .fontSize(14)
-                    .lineHeight('24fp')
-                    .fontColor(this.themeColors().TEXT)
-                    .width('100%')
-                }, (paragraph: string, index: number): string => `${index}:${paragraph}`)
-              }
-              .width('100%')
-            }
-            if (this.aiQuestionAnalysis.warning.length > 0) {
-              Text(`提示：${this.aiQuestionAnalysis.warning}`)
-                .fontSize(12)
-                .fontColor(this.themeColors().RED)
-                .width('100%')
-            }
-            Text('AI 结果仅供参考，不会自动修改题库答案或解析。')
-              .fontSize(12)
-              .fontColor(this.themeColors().TEXT_TERTIARY)
-              .margin({ top: 6 })
-              .width('100%')
           }
-          .padding(14)
-          .borderRadius(14)
-          .backgroundColor(this.themeColors().CARD)
           .width('100%')
           .alignItems(HorizontalAlign.Start)
         }
-
-        if (!this.freeAskExpanded) {
+        if (this.freeAskLoading) {
+          if (this.freeAskStream.length > 0) {
+            Text(formatLatexDisplay(this.freeAskStream).slice(-400))
+              .fontSize(12)
+              .fontColor(this.themeColors().TEXT_SUB)
+              .backgroundColor(this.themeColors().PRIMARY_SOFT)
+              .borderRadius(10)
+              .padding(12)
+              .maxLines(8)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+              .width('100%')
+          } else {
+            InfoNotice({ text: 'AI 正在思考中，请稍候。', warning: false })
+          }
+        }
+        if (this.freeAskError.length > 0) {
+          InfoNotice({ text: `提问失败：${this.freeAskError}`, warning: true })
+        }
+        if (!this.freeAskComposerOpen) {
           Row() {
-            PillButton({ label: '问 AI', primary: false, grow: true, onTap: (): void => {
-              this.freeAskExpanded = true;
-              this.restoreAskHistory();
-            } })
+            PillButton({
+              label: this.freeAskHistory.length > 0 ? '继续追问' : '问 AI',
+              primary: false,
+              grow: true,
+              onTap: (): void => {
+                this.freeAskComposerOpen = true;
+              }
+            })
           }
           .width('100%')
         } else {
@@ -1126,56 +1178,26 @@ struct PracticePage {
               .onChange((value: string): void => {
                 this.freeAskInput = value;
               })
-            PillButton({ label: this.freeAskLoading ? '…' : '发送', primary: true,
+            PillButton({
+              label: this.freeAskLoading ? '…' : '发送',
+              primary: true,
               isEnabled: !this.freeAskLoading && this.freeAskInput.trim().length > 0,
               onTap: (): void => {
                 this.runFreeAsk();
-              } })
+              }
+            })
           }
           .width('100%')
-          Text('收起')
-            .fontSize(12)
-            .fontColor(this.themeColors().TEXT_SUB)
-            .onClick((): void => {
-              this.freeAskExpanded = false;
-            })
-          if (this.freeAskLoading) {
-            if (this.freeAskStream.length > 0) {
-              Text(this.freeAskStream.substring(Math.max(0, this.freeAskStream.length - 400)))
-                .fontSize(12)
-                .fontColor(this.themeColors().TEXT_SUB)
-                .backgroundColor(this.themeColors().PRIMARY_SOFT)
-                .borderRadius(10)
-                .padding(12)
-                .maxLines(8)
-                .textOverflow({ overflow: TextOverflow.Ellipsis })
-                .width('100%')
-            } else {
-              InfoNotice({ text: 'AI 正在思考中，请稍候。', warning: false })
-            }
+          Row() {
+            Text('收起输入')
+              .fontSize(12)
+              .fontColor(this.themeColors().TEXT_SUB)
+              .padding({ top: 2, bottom: 2, right: 8 })
+              .onClick((): void => {
+                this.freeAskComposerOpen = false;
+              })
           }
-          if (this.freeAskError.length > 0) {
-            InfoNotice({ text: `提问失败：${this.freeAskError}`, warning: true })
-          }
-          ForEach(this.freeAskHistory, (turn: AiQuestionTurn) => {
-            Column({ space: 6 }) {
-              Text(turn.prompt)
-                .fontSize(14)
-                .fontWeight(FontWeight.Medium)
-                .fontColor(this.themeColors().TEXT)
-              if (turn.reply.length > 0) {
-                if (turn.sourceModel) {
-                  Text(turn.sourceModel).fontSize(12).fontColor(this.themeColors().TEXT_SUB)
-                }
-                AiAnswerMarkdownView({ blocks: parseAiAnswerMarkdown(turn.reply) })
-              }
-            }
-            .padding(14)
-            .borderRadius(14)
-            .backgroundColor(this.themeColors().CARD)
-            .width('100%')
-            .alignItems(HorizontalAlign.Start)
-          }, (turn: AiQuestionTurn): string => turn.id + (turn.reply.length > 0 ? '-answered' : '-asked'))
+          .width('100%')
         }
       }
       .width('100%')
@@ -1186,7 +1208,7 @@ struct PracticePage {
   stemBlock(question: Question) {
     Column({ space: 10 }) {
       // Android 答题主视图不展示题库题号（question.number），只保留题型/进度 chip
-      Text(question.question.length > 0 ? question.question : '（无题干）')
+      Text(question.question.length > 0 ? formatLatexDisplay(question.question) : '（无题干）')
         .fontSize(this.repo.settings.questionFontSizeSp())
         .lineHeight(this.repo.settings.questionLineHeightSp())
         .fontColor(this.themeColors().TEXT)
@@ -1357,18 +1379,27 @@ struct PracticePage {
         .width('100%')
       } else if (!this.isRecite() &&
         !(this.session.mode === PRACTICE_MODE_BATCH && this.session.batchSubmitted)) {
-        // 批量复盘时 submitBatch 已给全组（含未答）判分，两个按钮必然双双禁用，整行隐藏
         Row({ space: 10 }) {
+          if (this.session.isEditingAnswer()) {
+            PillButton({
+              label: '取消修改', primary: false, isEnabled: true,
+              onTap: (): void => { this.toggleAnswerEdit(); }, grow: true })
+          } else {
+            PillButton({
+              label: '查看解析', primary: false, isEnabled: true,
+              onTap: (): void => {
+                this.submitCurrent(false);
+              }, grow: true })
+          }
           PillButton({
-            label: '查看解析', primary: false, isEnabled: true,
+            label: this.isSubmittedNow() ? '修改答案' : '提交答案',
+            primary: !this.isSubmittedNow(), emphasize: true, isEnabled: true,
             onTap: (): void => {
-              this.submitCurrent(false);
-            }, grow: true })
-          PillButton({
-            label: this.isSubmittedNow() ? '已提交' : '提交答案',
-            primary: !this.isSubmittedNow(), emphasize: true, isEnabled: !this.isSubmittedNow(),
-            onTap: (): void => {
-              this.submitCurrent();
+              if (this.isSubmittedNow()) {
+                this.toggleAnswerEdit();
+              } else {
+                this.submitCurrent();
+              }
             }, grow: true })
         }
         .width('100%')

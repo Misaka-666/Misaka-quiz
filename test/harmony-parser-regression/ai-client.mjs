@@ -1,3 +1,4 @@
+import { diagnostics, logFeature, logReport } from '../../apps/harmony/entry/src/main/ets/state/Diagnostics.ts';
 // M8：AI 客户端纯逻辑自检 — SSE 累积器 / 端点与错误格式化 / 请求体与载荷构建 /
 // 五类结果解析（核对/补解析/单题分析/AI 重构/题库分析）/ 建议应用规则与练习页乱序映射
 // 运行：node --import ./test/harmony-parser-regression/ts-node.mjs test/harmony-parser-regression/ai-client.mjs
@@ -24,7 +25,8 @@ const prompts = await import(new URL(`${base}/ai/AiPrompts.ts`, import.meta.url)
 const { practiceDisplayOptions } = await import(new URL(`${base}/state/OptionShuffle.ts`, import.meta.url));
 const {
   AiQuestionTurn, SingleQuestionAiCacheStorage, SingleQuestionAiCacheStore, singleQuestionAiCacheKey,
-  normalizeUserAnswerForAiCache, isCompleteSingleQuestionAnalysis
+  singleQuestionAiQuestionKey, displayOptionOrderCode, formatDisplayOrderDiffNote,
+  formatFallbackAnalysisNote, normalizeUserAnswerForAiCache, isCompleteSingleQuestionAnalysis
 } = await import(new URL(`${base}/ai/AiSingleQuestionCacheCodec.ts`, import.meta.url));
 
 function makeQ(id, stem, type = QuestionType.SINGLE, answer = ['A'], analysis = '') {
@@ -587,7 +589,10 @@ console.log('AI thinking levels: ALL PASS');
   store = makeStore();
   assert.deepEqual(store.history(scope, baseKey), [turn, answer]);
   assert.deepEqual(store.history(scope, otherKey), [turn]);
-  assert.deepEqual(store.history(scope, singleQuestionAiCacheKey('bank-1', q, unshuffled, ['B'])), []);
+  // 问 AI 按题完全共享：换作答、背题空作答、选项乱序都能读取同一份历史
+  assert.deepEqual(store.history(scope, singleQuestionAiCacheKey('bank-1', q, unshuffled, ['B'])), [turn, answer]);
+  assert.deepEqual(store.historyForQuestion(scope, 'bank-1', q), [turn, answer]);
+  assert.deepEqual(store.history(scope, singleQuestionAiCacheKey('bank-1', q, shuffled, ['B'])), [turn, answer]);
   assert.ok(store.saveTurn(scope, baseKey, new AiQuestionTurn(turn.id, turn.prompt, '稍后到达的回答')));
   assert.deepEqual(store.history(scope, baseKey)[1], answer);
   const readOnly = new SingleQuestionAiCacheStore(new SingleQuestionAiCacheStorage(
@@ -598,10 +603,12 @@ console.log('AI thinking levels: ALL PASS');
   const editedStem = makeQ('q1', '修改后的题干', QuestionType.SINGLE, ['A'], '原总解析');
   editedStem.options[0].analysis = '甲原解析';
   assert.notEqual(singleQuestionAiCacheKey('bank-1', editedStem, unshuffled, ['A']), baseKey);
+  assert.deepEqual(store.historyForQuestion(scope, 'bank-1', editedStem), [], '改题干后不误命中旧问 AI 历史');
   const editedOptText = makeQ('q1', '单题缓存题干', QuestionType.SINGLE, ['A'], '原总解析');
   editedOptText.options[0].text = '改甲';
   editedOptText.options[0].analysis = '甲原解析';
   assert.equal(store.load(scope, 'bank-1', editedOptText, practiceDisplayOptions(editedOptText, false, 1, 'b1#q1'), ['A']), null);
+  assert.equal(store.loadWithFallback(scope, 'bank-1', editedOptText, unshuffled, ['A']), null);
   const editedOptAnalysis = makeQ('q1', '单题缓存题干', QuestionType.SINGLE, ['A'], '原总解析');
   editedOptAnalysis.options[0].analysis = '改甲原解析';
   assert.equal(store.load(scope, 'bank-1', editedOptAnalysis, unshuffled, ['A']), null);
@@ -612,6 +619,140 @@ console.log('AI thinking levels: ALL PASS');
   editedTotalAnalysis.options[0].analysis = '甲原解析';
   assert.equal(store.load(scope, 'bank-1', editedTotalAnalysis, unshuffled, ['A']), null);
 
+  // 问 AI 乱序记录提示 + 旧版 5 元组历史自动升级合并
+  const shuffledOrderCode = displayOptionOrderCode(shuffled);
+  assert.equal(displayOptionOrderCode(unshuffled), '');
+  assert.ok(shuffledOrderCode.includes(':'));
+  assert.equal(formatDisplayOrderDiffNote('', unshuffled), '');
+  assert.equal(formatDisplayOrderDiffNote(shuffledOrderCode, shuffled), '');
+  assert.ok(formatDisplayOrderDiffNote(shuffledOrderCode, unshuffled).includes('提问时选项曾打乱'));
+  assert.ok(formatDisplayOrderDiffNote('', shuffled).includes('提问时为原题顺序'));
+
+  const oldFiveKeyA = singleQuestionAiCacheKey('bank-1', q, unshuffled, ['A']);
+  const oldFiveKeyB = singleQuestionAiCacheKey('bank-1', q, shuffled, ['B']);
+  const upgradeScope = 'upgrade-cache';
+  const upgradeFiles = new Map([[upgradeScope, JSON.stringify({
+    version: 1,
+    entries: {},
+    conversations: {
+      [oldFiveKeyA]: [
+        { id: 'u1', prompt: '原序问题1', reply: '原序回答1', sourceModel: 'm1' },
+        { id: 'u-dup', prompt: '重复问', reply: '' }
+      ],
+      [oldFiveKeyB]: [
+        { id: 'u-dup', prompt: '重复问', reply: '补全回答', sourceModel: 'm2' },
+        { id: 'u2', prompt: '乱序问题2', reply: '乱序回答2', sourceModel: 'm2' }
+      ]
+    }
+  })]]);
+  const upgradeStore = new SingleQuestionAiCacheStore(new SingleQuestionAiCacheStorage(
+    (s) => upgradeFiles.has(s) ? JSON.parse(upgradeFiles.get(s)) : null,
+    (s, text) => { upgradeFiles.set(s, text); return true; }
+  ));
+  const mergedHistory = upgradeStore.historyForQuestion(upgradeScope, 'bank-1', q);
+  assert.equal(mergedHistory.length, 3, '旧版分散在多个作答/乱序键的问 AI 历史自动合并去重');
+  assert.equal(mergedHistory[1].reply, '补全回答');
+  assert.equal(mergedHistory[2].displayOrder, shuffledOrderCode, '旧版乱序键自动推断当时选项顺序');
+
+  // AI 解析 loadWithFallback：精确优先 + 按题最新缓存回退 + 乱序选项/参考答案重映射 + summary()
+  const fallbackFiles = new Map();
+  let fbStore = new SingleQuestionAiCacheStore(new SingleQuestionAiCacheStorage(
+    (s) => fallbackFiles.has(s) ? JSON.parse(fallbackFiles.get(s)) : null,
+    (s, text) => { fallbackFiles.set(s, text); return true; }
+  ));
+  assert.deepEqual([fbStore.summary(scope, 'bank-1', q).hasAnalysis, fbStore.summary(scope, 'bank-1', q).askCount], [false, 0]);
+  const shuffledAnalysis = parseSingleQuestionAnalysis(JSON.stringify({
+    questionId: 'q1',
+    suggestedAnswer: 'A',
+    matchesLocalAnswer: true,
+    optionAnalyses: shuffled.map((opt) => ({ key: opt.displayKey, analysis: `${opt.text}的理由` })),
+    analysis: '乱序下选 A 的总解析',
+    confidence: 'HIGH',
+    needsReview: false,
+    warning: ''
+  }), 'q1', shuffled.map((opt) => opt.displayKey));
+  // 模拟乱序下作答原 A 项（入参为 originalKey），保存时自动映射为乱序显示字母
+  assert.equal(fbStore.save(scope, 'bank-1', q, shuffled, ['A'], shuffledAnalysis, null, 1000), true);
+  // 原序精确未命中，但 loadWithFallback 回退并重映射回原序字母
+  const fbRes = fbStore.loadWithFallback(scope, 'bank-1', q, unshuffled, ['B']);
+  assert.ok(fbRes !== null);
+  assert.equal(fbRes.exactMatch, false);
+  assert.equal(fbRes.optionsRemapped, true);
+  assert.deepEqual(fbRes.cachedUserAnswerDisplay, ['A']);
+  const origKeyForShuffledA = shuffled.find((opt) => opt.displayKey === 'A').originalKey;
+  assert.equal(fbRes.analysis.suggestedAnswer, origKeyForShuffledA, '单选参考答案随选项重映射回当前顺序');
+  assert.equal(fbRes.analysis.optionAnalysisForKey('A'), '甲的理由');
+  assert.equal(fbRes.analysis.optionAnalysisForKey('B'), '乙的理由');
+  assert.ok(formatFallbackAnalysisNote(q, unshuffled, fbRes, ['B']).includes('当时作答：A'));
+  assert.ok(formatFallbackAnalysisNote(q, unshuffled, fbRes, [], true).includes('选项字母已按当前顺序对应'));
+
+  // 多选 suggestedAnswer 重映射 + 非纯字母文案保护
+  const multiFbAnalysis = parseSingleQuestionAnalysis(JSON.stringify({
+    questionId: 'qm',
+    suggestedAnswer: 'BD',
+    matchesLocalAnswer: true,
+    optionAnalyses: shuffled.map((opt) => ({ key: opt.displayKey, analysis: `多选-${opt.text}` })),
+    analysis: '多选乱序解析',
+    confidence: 'HIGH',
+    needsReview: false,
+    warning: ''
+  }), 'qm', shuffled.map((opt) => opt.displayKey));
+  const multiQ = makeQ('qm', '多选题干', QuestionType.MULTIPLE, ['A', 'C'], '多选原解析');
+  assert.equal(fbStore.save(scope, 'bank-1', multiQ, shuffled, ['A', 'C'], multiFbAnalysis, null, 2000), true);
+  const multiUnshuffled = practiceDisplayOptions(multiQ, false, 1, 'b1#qm');
+  const multiFbRes = fbStore.loadWithFallback(scope, 'bank-1', multiQ, multiUnshuffled, []);
+  const expectedMultiRemapped = ['B', 'D']
+    .map((dk) => shuffled.find((opt) => opt.displayKey === dk).originalKey)
+    .sort()
+    .join('');
+  assert.equal(multiFbRes.analysis.suggestedAnswer, expectedMultiRemapped, '多选参考答案重映射并按字母升序');
+  assert.deepEqual(multiFbRes.cachedUserAnswerDisplay, ['A', 'C']);
+
+  const unjudgeable = parseSingleQuestionAnalysis(JSON.stringify({
+    questionId: 'q1',
+    suggestedAnswer: '无法判断',
+    matchesLocalAnswer: null,
+    optionAnalyses: [],
+    analysis: '文本不足',
+    confidence: 'LOW',
+    needsReview: true,
+    warning: ''
+  }), 'q1', ['A', 'B', 'C', 'D']);
+  assert.equal(fbStore.save(scope, 'bank-1', q, shuffled, [], unjudgeable, null, 3000), true);
+  const latestFb = fbStore.loadWithFallback(scope, 'bank-1', q, unshuffled, []);
+  assert.equal(latestFb.analysis.suggestedAnswer, '无法判断', '非纯选项字母文案不被误改');
+  assert.ok(formatFallbackAnalysisNote(q, unshuffled, latestFb, []).includes('背题或未作答时生成'));
+
+  assert.equal(fbStore.saveTurnForQuestion(scope, 'bank-1', q, new AiQuestionTurn('t1', '问一下', '回答')), false, '空 reply 更新未先保存问题应拒绝');
+  assert.equal(fbStore.saveTurnForQuestion(scope, 'bank-1', q, new AiQuestionTurn('t1', '问一下')), true);
+  const qSum = fbStore.summary(scope, 'bank-1', q);
+  assert.equal(qSum.hasAnalysis, true);
+  assert.equal(qSum.askCount, 1);
+
+  // 笔记本详情场景：未作答原序加载练习乱序缓存 + 重分析生成原序精确缓存 + 双向问 AI 共享
+  const nbNoteCheck = fbStore.loadWithFallback(scope, 'bank-1', q, unshuffled, []);
+  assert.ok(nbNoteCheck !== null && nbNoteCheck.exactMatch === false);
+  assert.equal(formatFallbackAnalysisNote(q, unshuffled, nbNoteCheck, [], true), '历史缓存（背题或未作答时生成，选项字母已按当前顺序对应）');
+  const nbTok = fbStore.beginRequest('bank-1', q, unshuffled, []);
+  const nbAnalysis = parseSingleQuestionAnalysis(JSON.stringify({
+    questionId: 'q1',
+    suggestedAnswer: 'A',
+    matchesLocalAnswer: true,
+    optionAnalyses: unshuffled.map((opt) => ({ key: opt.displayKey, analysis: `笔记本原序-${opt.text}` })),
+    analysis: '笔记本原序生成总解析',
+    confidence: 'HIGH',
+    needsReview: false,
+    warning: ''
+  }), 'q1', unshuffled.map((opt) => opt.displayKey));
+  assert.equal(fbStore.save(scope, 'bank-1', q, unshuffled, [], nbAnalysis, nbTok, 4000), true);
+  const nbExact = fbStore.loadWithFallback(scope, 'bank-1', q, unshuffled, []);
+  assert.ok(nbExact !== null && nbExact.exactMatch === true && nbExact.analysis.analysis === '笔记本原序生成总解析');
+  assert.equal(formatFallbackAnalysisNote(q, unshuffled, nbExact, [], true), '');
+  assert.equal(fbStore.loadWithFallback(scope, 'bank-1', q, shuffled, ['A']).exactMatch, true, '练习页原带作答精确缓存仍保留');
+  assert.equal(fbStore.saveTurnForQuestion(scope, 'bank-1', q, new AiQuestionTurn('t-nb', '笔记本追问', '', 'deepseek-chat', '')), true);
+  assert.equal(fbStore.saveTurnForQuestion(scope, 'bank-1', q, new AiQuestionTurn('t-nb', '笔记本追问', '笔记本追问回答', 'deepseek-chat', '')), true);
+  assert.deepEqual(fbStore.historyForQuestion(scope, 'bank-1', q).map((item) => item.id), ['t1', 't-nb']);
+
   // 请求令牌防过期覆盖 + 删库清理
   const tok1 = store.beginRequest('bank-1', q, unshuffled, ['A']);
   const tok2 = store.beginRequest('bank-1', q, unshuffled, ['A']);
@@ -621,9 +762,12 @@ console.log('AI thinking levels: ALL PASS');
   assert.equal(store.save(scope, 'bank-2', q, unshuffled, ['A'], fixedA), true);
   store.clearBank(scope, 'bank-1');
   assert.deepEqual(store.history(scope, baseKey), []);
+  assert.equal(store.summary(scope, 'bank-1', q).hasAnalysis, false);
+  assert.equal(store.summary(scope, 'bank-1', q).askCount, 0);
   assert.equal(store.saveTurn(scope, baseKey, answer), false);
   assert.deepEqual(store.history(scope, otherKey), [turn]);
   assert.equal(store.load(scope, 'bank-1', q, unshuffled, ['A']), null);
+  assert.equal(store.loadWithFallback(scope, 'bank-1', q, unshuffled, ['A']), null);
   assert.equal(store.load(scope, 'bank-2', q, unshuffled, ['A']).analysis, '选 A 的总解析');
   store.clearAll(scope);
   assert.deepEqual(makeStore().history(scope, otherKey), []);
@@ -770,8 +914,8 @@ console.log('Single-question AI cache: ALL PASS');
   const settlements = [];
   const { parseUsage, usageRow } = await import(new URL(base + '/ai/AiUsage.ts', import.meta.url));
   const AiUsageStore = {
-    begin: usageRow,
-    finish: (row, tokens) => settlements.push({ row, tokens })
+    begin: (...args) => ({row:usageRow(...args)}),
+    finish: ({row}, tokens) => settlements.push({ row, tokens })
   };
   let rejectOptions = false;
   let responseStream = '';
@@ -782,6 +926,7 @@ console.log('Single-question AI cache: ALL PASS');
       return {
         on(name, fn) { handlers[name] = fn; }, off(name) { delete handlers[name]; }, destroy() {},
         async request(url, options) {
+          if (status === -1) throw {code:2300028};
           requests.push([url, options]);
           const result = options.method === 'GET' ? (url.includes('pageToken') ? '{"models":[]}' : page) :
             options.header.Authorization ? '{"choices":[{"message":{"content":"ok"}}]}' : chunks[1];
@@ -803,7 +948,7 @@ console.log('Single-question AI cache: ALL PASS');
       };
     }
   };
-  const deps = {
+  const deps = { diagnostics, logFeature,
     AiUsageStore, parseUsage,
     http, AiSseAccumulator, aiHeaders, geminiEndpoint, geminiBody, geminiOutput, appendGeminiModels,
     validateAiConfig, normalizeChatEndpoint, buildChatRequestBody, formatAiHttpError, contentFromChatResponse,
@@ -868,5 +1013,13 @@ console.log('Single-question AI cache: ALL PASS');
   book.select(deepId);
   await client.freeAsk(book.connection, q, '为什么', 30, 'a', '内科');
   assert.deepEqual(sentThinking(), { thinkingLevel: 'HIGH' });
+  let logBody='';
+  diagnostics.init({read:async i=>i?'':logBody,append:async s=>{logBody+=s},
+    rotate:async()=>{},replace:async()=>{}},'v0.9.62-harmony');
+  status=-1;
+  await assert.rejects(client.testConnection(c,30),/超时/);
+  const report=logReport(await diagnostics.view());
+  assert.match(report,/AI 请求 超时 测试连接/);
+  assert.doesNotMatch(report,/fixture|https:/);
   console.log('Gemini and AI profiles: ALL PASS');
 }

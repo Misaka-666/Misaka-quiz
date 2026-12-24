@@ -1,5 +1,5 @@
 import { Question, QuestionType, StudyQuestionResult, StudyRecord, WrongQuestionEntry,
-  parseStudyRecord, studyRecordToJson } from '../domain/Models';
+  parseStudyRecord } from '../domain/Models';
 import { evaluateQuestion } from './AnswerJudge';
 
 function isLocalGradingSource(source: string): boolean {
@@ -57,15 +57,15 @@ export function repairJudgeSnapshot(snapshot: Record<string, Object>): boolean {
   if (record === null) {
     return false;
   }
+  const rows = (data as Record<string, Object>)['questionResults'] as Record<string, Object>[];
+  if (!Array.isArray(rows) || rows.length !== record.questionResults.length) { return false; }
   let repaired = false;
-  for (const result of record.questionResults) {
-    if (repairResult(result)) {
+  for (let i = 0; i < rows.length; i++) {
+    if (repairResult(record.questionResults[i])) {
+      // 不重新编码整场记录，保留练习专用的改答草稿和判题前状态。
+      rows[i]['correct'] = true;
       repaired = true;
     }
-  }
-  if (repaired) {
-    // 只替换已判分明细。题目位置、提交标志和待提交答案留在原存档。
-    snapshot['results'] = studyRecordToJson(record);
   }
   return repaired;
 }

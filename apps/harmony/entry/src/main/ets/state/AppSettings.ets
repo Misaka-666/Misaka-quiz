@@ -101,7 +101,7 @@ export async function applyAppWindowColors(context: common.UIAbilityContext, mod
     mainWindow.setWindowBackgroundColor(ColorMetrics.numeric(background));
     await mainWindow.setStatusBarColor(ColorMetrics.numeric(foreground));
   } catch (err) {
-    hilog.warn(0x0000, 'AppTheme', 'Failed to set window colors: %{public}s', JSON.stringify(err));
+    hilog.warn(0x0000, 'AppTheme', 'Failed to set window colors');
   }
 }
 
@@ -424,7 +424,7 @@ export class AppSettings {
     applyAppColorMode(context, mode, updateSystem);
     void applyAppWindowColors(context, mode);
     void SettingsStore.put(KEY_THEME_MODE, mode).catch((err: Error): void => {
-      hilog.warn(0x0000, 'AppTheme', 'Failed to save theme: %{public}s', err.message);
+      hilog.warn(0x0000, 'AppTheme', 'Failed to save theme');
     });
   }
 

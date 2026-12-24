@@ -350,7 +350,7 @@ struct AiSettingsPage {
             this.repo.setAiFeatureEnabled('analysis', !this.repo.settings.aiAnalysisEnabled);
             this.bump();
           } })
-        SettingToggleRow({ title: '启用题目页 AI 分析', subtitle: '练习提交后显示单题 AI 分析入口，AI 只给参考答案和解析，不自动修改题库。',
+        SettingToggleRow({ title: '启用题目页 AI 分析', subtitle: '练习提交后与笔记本详情显示单题 AI 解析和问 AI 入口，AI 只给参考答案和解析，不自动修改题库。',
           value: this.repo.settings.aiSingleQuestionAnalysisEnabled, onToggle: (): void => {
             this.repo.setAiFeatureEnabled('single', !this.repo.settings.aiSingleQuestionAnalysisEnabled);
             this.bump();
