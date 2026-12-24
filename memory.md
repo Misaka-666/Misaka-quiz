@@ -1,5 +1,9 @@
 # 项目记忆（memory.md）
 
+- 鸿蒙从 `0.9.62-harmony` 起默认记录本机诊断日志。入口为「我的 → 数据管理 → 诊断日志」。仅记录固定事件和数字，可导出 TXT。最多保留 7 天和两份各 512 KiB 的记录。不进入主存档、题库备份或私人云。按系统备份配置排除该目录。
+
+- 从 `0.9.61-harmony` 起，鸿蒙逐题练习允许修改已提交的答案。修改时 `lastResult` 为空，`answerResults` 仍是正式成绩。快照在每条 `questionResults` 内单独保存 `practiceEdit`，随云端单题作答同步，不写入结算记录。草稿为 `[]` 表示已清空，缺少草稿表示未在修改。批量、背题和考试没有改答入口。
+
 - 列表搜索只用于找题。收藏夹和错题本搜本页全部题，临时忽略分组、题库、题型和掌握状态。练习和背题按原筛选出题。关键词不持久化。题库管理只搜库名和组名，跨库搜题用单独的「搜题」入口。
 
 - 笔记本只记录待办。用题库 ID 和题目 ID 关联最新原题。列表和详情共用 `NoteRow.title()`，优先显示原题号。缺号时按所属题库中的位置补号，和笔记排序无关。练习页笔记在收藏左边，首页笔记本在收藏夹右边。按加入时间升序。完成即移出，重新加入排到末尾。只进完整备份和私人云同步。
@@ -8,8 +12,21 @@
 - 2026-12-14 起按用户新要求加入可选私人云同步。云端使用独立设备凭证。同步只投影题库、待做笔记、学习记录和练习，不传 AI 凭证、缓存、用量或本机设置。应用被强制结束时不保证完成网络上传。原设备重启后按持久批次重试。
 
 - 鸿蒙 AI 设置和请求共用 `aiThinkingOptions`。Gemini 2.5 使用思考预算，3 及以上的已知文本模型使用思考等级。未识别的模型不传思考配置。
-- 练习追问复用单题 AI 缓存键。每次发送先保存独立问题，流结束后按提问 ID 补写 Markdown 原文。旧格式只有单题解析，也能继续读取。
-- 练习页单题 AI 总解析使用 `aiAnalysisParagraphs` 排版。只对超过 100 字的连续文本尝试按句分段，缓存仍存原文。题库原解析和追问各自渲染。
+- 练习追问自 `0.9.58-harmony` 起改为按题目级键（`singleQuestionAiQuestionKey`：`bankId + question.id + 题目内容指纹`）完全共享，旧版分散在多作答/乱序 5 元组键下的对话在读取时自动合并去重并记录/推断 `displayOrder`。每次发送先保存独立问题，流结束后按请求起点题目快照与提问 ID 补写 Markdown 原文。提交答案或背题后自动展示历史追问（可收起）与「继续追问」，收藏夹与错题本列表卡也通过共享半模态直接翻看。
+- 练习页单题 AI 总解析使用 `parseAiAnalysisMarkdown` / `aiAnalysisParagraphs` 排版。只对超过 100 字的连续文本尝试按句分段，缓存仍存原文。题库原解析和追问各自渲染。
+
+## Web 端同步架构事实（v0.8.0-web 起）
+
+- **鸿蒙纯 `.ts` 只读提取**：`tools/build-web-core.mjs` 使用 Node 24 `stripTypeScriptTypes` 将 `apps/harmony/entry/src/main/ets/**/*.ts`（排除 `HandbookImport.ts` / `HandbookIndex.ts`）提取为静态非 module 脚本 `apps/web/js/harmony-core.js`（挂载 `window.MisakaCore`），禁用 `<script type="module">` 以兼容 `file://` 双击和 WebView。严禁改动鸿蒙源目录。
+- **Web 同步内存 + 异步 IndexedDB 桥**：`apps/web/app.js` 维持 `state` 同步读写与 `saveSilent()` 接口；末尾通过 `MisakaWebStorage.boot(state, init)` 在初始化前读取 IndexedDB `misaka_quiz_web_db`（`kv` 与 `assets` 两个 store），首次启动自动迁移旧 `localStorage` 并打标 `misaka_quiz_idb_migrated_v1`，`resetData()` 须 `await clearStoredState()` 后再刷新。
+- **Web ↔ 鸿蒙模型适配**：`apps/web/js/web-state-adapter.js` 负责小写/大写题型互转、分桶 `wrongBook`/`favorites` 与扁平条目互转、`Option.analysis` 保留、`AnswerJudge`/`JudgeResultRepair` 判断题统一判分与一次性修复、同组重命名去重与级联删库、以及含 `slashedQuestions` / `pendingNotes` / `practiceSequentialProgress` / `assets/` 图片的 v3 ZIP 双向互通。
+- **Pages 工作流**：`.github/workflows/pages.yml` 已从 `branches: [main]` 切至 `branches: [Harmony]`。
+- **鸿蒙解析器桥接与编辑细节（v0.8.1-web）**：`apps/web/js/web-importer-p2.js` 复用 `MisakaCore` 的 `QuizImportParser`、`XmlDecoders`、`ExcelQuestionTableParser` 与 `DualFileMerger`；双文件导入前会先跑 `rewriteTypedChoiceGroups` 再与答案合并，确保双文件 A3/B1 同样生效；从鸿蒙解析器产出并带 `_harmonyParsed` 标记的题目，在 `confirmImport` 落库前跳过 Web 旧正则二次清洗，防止多行代码题干换行被压缩、也防止跨卷同号（如两个 `'85'`）被顺序重排。注意 `apps/web/styles.css` 没有全局 `.hidden { display:none }` 规则，新加可切换显隐的区块（如 `#edit-option-analyses-wrap`、`.import-drop-hint-v2`）需同步设置 `hidden` 属性或内联 `display`。
+- **练习/考试会话与可拖动分栏（v0.8.2-web）**：`apps/web/js/web-practice-exam-p3.js`（`MisakaWebSession`）与全 CSS 变量样式 `apps/web/css/misaka-v2.css` 接管 `startPractice` / `startSingleFavoritePracticeV596` / `startExam` / `submitExam`；复用鸿蒙 `OptionShuffle`（固定 `sessionSeed` 渲染展示键 `A/B/C/D`、`data-original-key` 存原始键、`practiceAnswersForDisplay` 升序映射结果区答案与逐项解析）、`QuestionSplitLayout`（练习/考试共用 `state.settings.questionSheetRatio`，`<80px` 吸附收起为 `0`，按钮 `width:100%; max-width:40px; height:40px` 且翻题/判题仅更新按钮 class 不重建滚动区）与 `AnswerJudge.parseQuickEditAnswer`；练习判题原地更新 `#p-question-body-wrap` 选项状态与 `#p-feedback` 而不重建题干节点以保持滚动位置，考试倒计时每秒仅更新 `#exam-timer`/`#exam-focus-timer` 文本；退出练习保留 `state.practiceSession` 并通过首页 `#home-resume-banner-wrap` 冷启动续答，结束结算仅把 `submittedMap` 已判分题写入 `state.records` 并记入 `completedPracticeIds`；斩题过滤练习池但不影响考试全量抽题。`phase1`～`phase3` 回归脚本均采用动态解析 `APP_VERSION` 校验 `index.html`/`CHANGELOG.md` 同步，避免后续阶段升版误伤旧回归。
+- **待做笔记本、五页搜索与分块列表（v0.8.3-web）**：`apps/web/js/web-lists-search-p4.js`（`MisakaWebLists`）接管 `#notebook`、`#search`、`#wrongbook`、`#favorites`、题库详情与 `#records`；IndexedDB 主状态键为 `kv['main_state']`（直接存对象而非字符串）；错题本（`state.settings.wrongBookScope`）与收藏夹（`state.settings.favoriteScope`）独立管理 `ALL`/`GROUP`/`BANK` 范围且「未分组」严格按 `normalizeBankGroupName === '未分组'` 匹配；两页搜索框搜本页全量题，开练严格使用未叠加搜索词的 `practicePool`，切页（`onViewChange`）自动清空五页搜索词；列表均采用 40 条/块 `IntersectionObserver` 按需渲染与 `removeKeyInPlace`/`replaceKeyInPlace` 单题局部刷新；跨库搜题在只读副本上将 `Option.analysis` 并入解析检索字段以完整覆盖四字段搜索。
+- **AI 全家桶与 Token 用量（v0.8.4-web）**：`apps/web/js/web-ai-suite-p5.js`（`MisakaWebAI`）直接复用鸿蒙全部 11 个纯逻辑 AI 模块；AI 多配置元数据存 IndexedDB `kv['ai_profiles']`、密钥独立存 `kv['ai_secrets']`（首次迁移旧 `state.settings.aiConfig` 后清空 `state` 内明文密钥，确保绝不进备份/云同步）；单题与题库 AI 缓存分别存 `kv['ai_single_cache']` 与 `kv['ai_bank_cache']` 且在 `deleteBanksV32` 删库时联动清理；Token 实报按月存 `kv['ai_usage_YYYY-MM']`，`getUsageReport` 按实际月份天数计算月末日期，`AiUsage.usageReport` 会补齐整月每日槽位。流式传输内置停滞看门狗（每 chunk 重置），并放行 `http://127.0.0.1`/`localhost` 供本地回环联调。
+- **三主题外观与私人云同步 V4（v0.8.5-web）**：`apps/web/js/web-theme-appearance-p6.js`（`MisakaWebTheme`）对齐鸿蒙浅色/暗色/护眼 21 个核心语义色令牌，并在 `index.html` `<head>` 通过 `localStorage` 快键（`misaka_web_theme_fast`）同步写入 `data-theme` 避免刷新白屏闪烁（FOUC）；外观变更需同时触发 `MisakaWebStorage.scheduleSave(state, true)` 立即刷盘，避免刷新瞬间 IndexedDB 防抖窗口未落盘导致回滚。`apps/web/js/web-cloud-sync-p6.js`（`MisakaWebCloud`）复用鸿蒙 `CloudCodec`/`CloudQueue`/`PracticeData`，其 `WebCloudTransport` 必须使用 `globalObj.fetch.bind(globalObj)` 调用，避免浏览器中直接提取 `fetch` 触发 `TypeError: Illegal invocation`；云同步设备凭证独立存于 IndexedDB `kv['cloud_token_*']`，与业务 `state` 及备份文件严格隔离。`apps/sync/main.go` 新增 `SYNC_CORS_ORIGIN` 环境变量支持浏览器跨域访问（默认 `*`，配置白名单时精确回显 `Origin` + `Vary: Origin`，`OPTIONS` 预检返回 `204`）。
+- **完整追平鸿蒙 `v0.9.62-harmony`（v0.9.0-web，2026-12-24）**：`harmony-core.js` 升级至 58 个纯 `.ts` 模块（新增 `PracticeRetention` / `LatexDisplayFormatter` / `StorageUsage` / `Diagnostics`，仍跳过 `HandbookImport` / `HandbookIndex`）。`web-practice-exam-p3.js` 接入 5 场有效提交暂存、无阻塞弹窗自动暂存与逐题即时练习改答（`practiceEdit` 提交前错题快照 + 确定性重放 + 结算剥离），`web-cloud-sync-p6.js` 练习快照对齐鸿蒙 `version:1 / index / mode / drafts / lastActiveAt / isCurrent / practiceEdit` 规范并接入独立清理批次与 `protectActive` 现场保护。`app.js` 停用易 404 的 `ensureMathJaxV56()` 外部脚本并统一切至离线 `LatexDisplayFormatter`；`web-ai-suite-p5.js` 与 `web-lists-search-p4.js` 落地扩展 Markdown 8 种块、`loadWithFallback` 乱序重映射、问 AI 跨页共享、错题/收藏 O(1) 「AI 记录」弹层及笔记本详情共用交互式 AI 面板。`web-storage.js` 与新增 `web-storage-diagnostics-p10.js` 落地设置页「存储空间」（三分类互斥、按库单题 AI 缓存清理、1 小时宽限期无主题图清理）与「本机诊断日志」（独立 IndexedDB 键 `diag_log_slot_0/1`，纯数值枚举不进备份与云同步）。Phase 1/3/4/5/6 回归脚本的鸿蒙目录 git-clean 守卫支持 `SKIP_HARMONY_GIT_CLEAN=1` 环境变量，便于在鸿蒙目录存在未提交改动时独立回归 Web。
 
 > 跨会话需保留的**已核实**事实、决策与踩坑。活跃任务看 `plan.md`，里程碑进度看 `docs/harmony/移植进度.md`。阶段结束时增量更新；与 plan.md 不重复维护待办清单。
 
@@ -101,3 +118,32 @@
 - 系统接续已移除。当前练习和暂存列表仍保存在 `state.json`。私人云同步仍使用会话编号、修订号和已完成练习编号。
 - 带 `transferred: true` 的旧练习首次打开时另存新会话，保留原作答。保存失败时恢复原快照。
 - 旧版题图仍可能引用 `question_assets/continuation/`。不要清理或改名。
+
+## 鸿蒙最近 5 场练习保护（0.9.56，2026-12-14）
+
+- 统一常量 `MAX_SAVED_PRACTICES = 5` 与纯逻辑集中在 `state/PracticeRetention.ts`。当前练习（1 场）不占用 5 个历史暂存名额；仅至少提交过一道非空有效答案的未结束练习具备暂存资格（检查 `results.questionResults[].userAnswer` 与 `userBlankAnswers`，不看草稿或题号）。
+- 全部练习入口（普通/顺序/错题/收藏/今日复习/单题）统一走 `QuizRepository.runPracticeTransaction`，切换期间通过 `PracticeSessionCore.beginTransaction()` 抑制中间 `checkpoint()` 并清除防抖定时器，一次原子落盘、失败全量回滚。自动暂存与自动淘汰严禁调用 `endSession()`/`completeSession()` 或生成 `StudyRecord`。
+- 快照新增 `lastActiveAt`（仅真实用户操作单调递增，且高于已观察远端最大值；冷启动/渲染/后台保存/同步拉取不刷新）和 `isCurrent`（区分当前候选与历史练习）；旧存档缺失时在 `restoreSnapshot` 重算 `startedAt` 前回退原 `startedAt -> 0`。
+- 云同步 V4 全账号共用 1 当前 + 5 暂存：正在 `PracticePage` 查看时通过 `practicePageActive` + `deferredPracticeSession` + `journal.parked` 保护本机现场不强制跳转，离开页面且未修改时再释放；超量淘汰使用独立清理批次（`flightIsCleanup`），普通作答优先上传，清理遇 409 版本冲突撤销重算、不经 `staleBatch` 重放旧删除。
+
+## 鸿蒙 AI 显示格式化（0.9.57，2026-12-15）
+
+- `state/LatexDisplayFormatter.ts` 仅在 UI 展示时将 LaTeX 公式（含 `\rho`/`\nu`/`\chi`/`\alpha`、重音、分式/根式、上下标及 `cases`/`aligned`/`pmatrix`）转为 Unicode 数学文本，绝不修改题库与缓存原文；使用单遍词法命令查表防前缀碰撞，并跳过 `` `...` `` 代码、`$50-$100` 货币及 `snake_case`。
+- `ai/AiAnswerMarkdown.ts` 与 `AiAnswerMarkdownView.ets` 统一支持分隔线、块级公式、代码块、引用块、斜体/粗斜体/删除线、嵌套列表与表格内公式竖线防护；练习页单题 AI 总解析通过 `parseAiAnalysisMarkdown` 兼顾超 100 字智能分段与完整 Markdown 渲染，块键含内容哈希以保障同位置重新分析原地刷新。
+
+## 鸿蒙单题 AI 缓存跨场景共享与多页翻看（0.9.58，2026-12-15）
+
+- `AiSingleQuestionCacheCodec.ts` 与 `AiSingleQuestionCache.ets` 维持 `schemaVersion = 1` 原文件位置，将「问 AI」对话历史升级为按题目级 3 元组键 `singleQuestionAiQuestionKey`（`[bankId, question.id, questionSignature]`）完全共享；读取旧版 5 元组 `conversations` 时自动按 `turn.id` 去重合并，并从旧键提取/保存 `displayOrder`（仅乱序时存储 `displayKey:originalKey`），供跨乱序/原序视图渲染顺序提示（`formatDisplayOrderDiffNote`）。
+- 单题 AI 参考分析保留精确 5 元组存储并在 `SingleQuestionAiCacheStore` 维护 O(1) 二级索引 `latestEntryKeyByQuestionKey`；`loadWithFallback` 优先匹配当前 `(选项顺序, 作答)`，未命中时回退最近一次缓存并重映射 `optionAnalyses`、单/多选纯字母 `suggestedAnswer` 与 `cachedUserAnswerDisplay`（`formatFallbackAnalysisNote` 标注当时作答）。
+- `pages/common/AiQuestionCacheView.ets` 提取共用 `AiSingleAnalysisCard`（经导出纯函数 `optionAnalysisForKey` 查选项理由，规避 ArkTS `@Prop` 深拷贝剥离类原型方法）、`AiTurnCard` 与 `AiQuestionCacheSheet`；弹层复用系统自带 `✕` 关闭按钮（移除重叠的顶部「关闭」文字）并以 `this.themeColors().BG` 作 `bindSheet` 底色确保三主题卡片分层；`FavoritePage` 与 `WrongBookPage` 列表通过 O(1) `summary()` 条件渲染「AI 记录」入口，并将第二套 `bindSheet` 拆至顶部标题栏稳定节点规避 ArkUI 双 sheet 冲突。
+
+## 鸿蒙笔记本详情接入 AI 解析与问 AI（0.9.59，2026-12-15）
+
+- `pages/common/AiSingleQuestionPanel.ets` 封装交互式单题 AI 解析与「问 AI」多轮追问面板（独立 `@State` 避免进入 `PracticePage` `tick` 奇偶重建分支），直接挂载于 `NotebookPage.ets` 详情页 `Scroll` 内题目卡下方，通过 `AiSingleQuestionCache.addHistoryListener` 与 `PracticePage` 等页面双向同步。
+- 笔记本详情遵守 `aiSingleQuestionAnalysisEnabled` 开关控制交互按钮显示；开关关闭时隐藏配置切换、分析按钮与追问输入框，但仍只读保留该题已缓存的 AI 参考分析与「问 AI」历史记录。
+
+## 鸿蒙存储管理（0.9.60，2026-12-16）
+
+- Android 原生版无对应功能，属按用户要求新增的鸿蒙端特性：入口放在 `DataManagerPage` 内「存储空间」分区，二级页 `StorageDetailPage` 按 `view=banks` / `view=cache` 展示明细并清理。
+- 总占用取 `storageStatistics.getCurrentBundleStats()` 的 `appSize + dataSize`（`dataSize` 已含 `cacheSize`，不叠加）；`题库`、`缓存`、`其他`（`dataSize - 题库 - 缓存` 向下截断至 0）三分类互斥；`deleteBank` 仍保持与 Android 一致不删磁盘题图，残留图片经「缓存 → 无主题图」清理。
+- 无主题图扫描 `question_assets/`（`.tmp` 归入临时文件），汇总 `state.json`、`pre-cloud.json` 及内存题库/错题/收藏/学习记录/练习存档的 `localPath` 引用；任一存档文件存在但读/解失败时直接禁用无主清理，且无主题图与临时文件统一跳过 1 小时内（`ORPHAN_GRACE_MS`）新修改文件；AI 题库分析、Token 用量与 `pre-cloud.json` 计入「其他」，不纳入缓存清理。

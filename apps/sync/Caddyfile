@@ -4,6 +4,11 @@
             header_up X-Real-IP {remote_host}
         }
     }
+    # 可选：将 apps/web 静态文件同域托管（取消下方注释并挂载目录至 /srv/web，可免 CORS 预检）
+    # handle {
+    #     root * /srv/web
+    #     file_server
+    # }
     handle {
         respond 404
     }

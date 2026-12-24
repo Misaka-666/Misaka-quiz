@@ -1,5 +1,5 @@
 (function(){
-const APP_VERSION='V35：分组练习与学习体验优化版 + AI解析/分析';
+const APP_VERSION='v0.9.0-web：完整追平鸿蒙 v0.9.62（5场暂存/改答/离线LaTeX/跨页AI/存储与诊断）';
 /* MISAKA_WEB_AI_PATCH_START — AI Prompts */
 const AI_REVIEW_SYSTEM_PROMPT=`
 你是 Misaka Quiz 的题库核对助手。你的任务是检查题目识别结果是否存在异常，而不是重新出题。
@@ -62,7 +62,7 @@ const LEGACY_KEYS=['shiroha_quiz_state_v28_4_c1'];
 const CLEAR_STORAGE_KEYS=['shiroha_quiz_state','misaka_quiz_state','uquiz_state_v8_c1'];
 const TYPE_LABEL={single:'单选题',multiple:'多选题',multi:'多选题',judge:'判断题',blank:'填空题',short:'简答题',short_answer:'简答题'};
 const state=loadState();
-let importCache=[];let tableImportResultV49=null;let importWarnings=[];let importReport='';let importDiagnostics=null;let importPreviewFilter='priority';let importSelected=new Set();let bankEditSessionV45=null;let exportBankSelectedV23=new Set();let backupImportModeV23='merge';let practice={items:[],idx:0,answered:0,correct:0,wrong:0,start:0};let exam={items:[],answers:{},start:0,timer:null,deadline:0,submitted:false};let editBlankGroupsV58914=[];let editMultiBlankEnabledV58914=false;
+let importCache=[];let tableImportResultV49=null;let lastDocxImageMapV2=null;let lastDualDocxImageMapV2=null;let importWarnings=[];let importReport='';let importDiagnostics=null;let importPreviewFilter='priority';let importSelected=new Set();let bankEditSessionV45=null;let exportBankSelectedV23=new Set();let backupImportModeV23='merge';let practice={items:[],idx:0,answered:0,correct:0,wrong:0,start:0};let exam={items:[],answers:{},start:0,timer:null,deadline:0,submitted:false};let editBlankGroupsV58914=[];let editMultiBlankEnabledV58914=false;
 /* MISAKA_WEB_AI_CLIENT_START */
 function getAiConfig(){
   const cfg=state.settings&&state.settings.aiConfig||{};
@@ -141,7 +141,18 @@ async function aiTestConnection(){
 /* MISAKA_WEB_AI_CLIENT_END */
 const $=s=>document.querySelector(s);const $$=s=>[...document.querySelectorAll(s)];
 function shouldKeepImportAnalysis(){const el=$('#import-keep-analysis');return el?el.checked:true;}
-function stripImportAnalysis(qs){if(!qs)return qs;let stripped=0;qs.forEach(q=>{if(q.analysis||q.explanation||q.explain){q.analysis='';q.explanation='';q.explain='';if(q._rawAnalysis)q._rawAnalysis='';stripped++}});console.log('[Misaka Quiz] 已清除 '+stripped+' 道题的解析文本（导入设置：不保留解析）');return qs;}
+function stripImportAnalysis(qs){
+  if(!qs)return qs;
+  let stripped=0;
+  qs.forEach(q=>{
+    let had=false;
+    if(q.analysis||q.explanation||q.explain){q.analysis='';q.explanation='';q.explain='';if(q._rawAnalysis)q._rawAnalysis='';had=true;}
+    if(Array.isArray(q.options)){q.options.forEach(o=>{if(o&&o.analysis){o.analysis='';had=true;}});}
+    if(had)stripped++;
+  });
+  console.log('[Misaka Quiz] 已清除 '+stripped+' 道题的解析文本（导入设置：不保留解析）');
+  return qs;
+}
 function ensureDefaultBank(){if(!state.banks.length&&!state.settings?.suppressDefaultBank) state.banks.push(defaultBank()); if(!state.activeBankId) state.activeBankId=state.banks[0]?.id||'';}
 function blankState(){return {schemaVersion:CURRENT_SCHEMA_VERSION,banks:[],activeBankId:'',wrongBook:{},favorites:{},records:[],settings:{},crossPlatformMeta:{favoriteQuestions:{}}}}
 function warnDev(message,error){try{console.warn('[Misaka Quiz]',message,error||'')}catch(_){}}
@@ -167,8 +178,18 @@ function migrateState(raw,sourceKey){
   if(sourceKey&&sourceKey!==KEY)migrated.settings={...(migrated.settings||{}),migratedFromStorageKey:sourceKey};
   return migrated;
 }
-function clearStoredState(){[KEY,...LEGACY_KEYS,...CLEAR_STORAGE_KEYS].forEach(k=>localStorage.removeItem(k))}
-function saveState(){localStorage.setItem(KEY,serializeState());toast('已保存到浏览器本地。','ok')}
+function clearStoredState(){
+  [KEY,...LEGACY_KEYS,...CLEAR_STORAGE_KEYS].forEach(k=>localStorage.removeItem(k));
+  if(window.MisakaWebStorage)return window.MisakaWebStorage.clearAll();
+}
+function saveState(){
+  if(window.MisakaWebStorage&&window.MisakaWebStorage.isReady()){
+    window.MisakaWebStorage.scheduleSave(state,true);
+    toast('已保存到浏览器本地数据库。','ok');
+    return;
+  }
+  localStorage.setItem(KEY,serializeState());toast('已保存到浏览器本地。','ok');
+}
 function now(){return new Date().toISOString()}
 function makeId(prefix='id',...parts){
   const base=parts.filter(v=>v!=null&&String(v).trim()).map(v=>String(v).replace(/[^A-Za-z0-9_-]+/g,'_').slice(0,32)).filter(Boolean).join('_');
@@ -258,7 +279,7 @@ function updateShellLayoutByView(viewId){
   document.body.dataset.activeView=current;
   const topbar=$('.topbar');
   if(topbar){
-    const hideTopbar=['wrongbook','favorites','records','settings'].includes(current);
+    const hideTopbar=['wrongbook','favorites','notebook','search','records','settings'].includes(current);
     topbar.classList.toggle('is-hidden-by-view',hideTopbar);
   }
 }
@@ -272,12 +293,13 @@ function bindNav(){ $$('.nav').forEach(btn=>btn.onclick=()=>{
   $$('.view').forEach(v=>v.classList.toggle('active',v===view));
   const title=$('#page-title');if(title)title.textContent=btn.textContent;
   updateShellLayoutByView(target);
+  if(window.MisakaWebLists)window.MisakaWebLists.onViewChange(target);
   resetViewScrollV282();
 });}
 function bindEvents(){
 $('#active-bank-select').onchange=e=>{setPracticeBankScopeV8916(e.target.value,true);saveSilent();renderAll()};const importNameInput=$('#import-bank-name');if(importNameInput)importNameInput.addEventListener('input',()=>{importNameInput.dataset.autoName='0'});$('#save-all-btn').onclick=saveState;
-$('#load-sample-btn').onclick=loadSample;$('#import-file').onchange=readImportFile;$('#parse-import-btn').onclick=parseImport;$('#confirm-import-btn').onclick=confirmImport;const findReplaceBtnV51=$('#find-replace-import-btn');if(findReplaceBtnV51)findReplaceBtnV51.onclick=openImportFindReplaceV51;const dualConfirmBtn=$('#dual-confirm-import-btn');if(dualConfirmBtn)dualConfirmBtn.onclick=confirmImport;const importTextAreaV49=$('#import-text');if(importTextAreaV49)importTextAreaV49.addEventListener('input',()=>{if(importTextAreaV49.dataset.tableImportV49==='1'){tableImportResultV49=null;delete importTextAreaV49.dataset.tableImportV49;}});$('#clear-import-btn').onclick=()=>{$('#import-text').value='';if($('#import-text'))delete $('#import-text').dataset.tableImportV49;tableImportResultV49=null;importCache=[];importSelected.clear();importDiagnostics=null;renderImportPreview([])};
-$('#dual-question-file').onchange=e=>readDualFile(e,'question');$('#dual-answer-file').onchange=e=>readDualFile(e,'answer');$('#parse-dual-import-btn').onclick=parseDualImport;$('#clear-dual-import-btn').onclick=()=>{$('#dual-question-text').value='';$('#dual-answer-text').value='';importCache=[];importSelected.clear();importDiagnostics=null;renderImportPreview([])};$('#dual-load-sample-btn').onclick=loadDualSample;$('#revalidate-import-btn').onclick=()=>renderImportPreview(importCache);
+$('#load-sample-btn').onclick=loadSample;$('#import-file').onchange=readImportFile;$('#parse-import-btn').onclick=parseImport;$('#confirm-import-btn').onclick=confirmImport;const findReplaceBtnV51=$('#find-replace-import-btn');if(findReplaceBtnV51)findReplaceBtnV51.onclick=openImportFindReplaceV51;const dualConfirmBtn=$('#dual-confirm-import-btn');if(dualConfirmBtn)dualConfirmBtn.onclick=confirmImport;const importTextAreaV49=$('#import-text');if(importTextAreaV49)importTextAreaV49.addEventListener('input',()=>{if(importTextAreaV49.dataset.tableImportV49==='1'){tableImportResultV49=null;delete importTextAreaV49.dataset.tableImportV49;}});$('#clear-import-btn').onclick=()=>{$('#import-text').value='';if($('#import-text'))delete $('#import-text').dataset.tableImportV49;tableImportResultV49=null;lastDocxImageMapV2=null;importCache=[];importSelected.clear();importDiagnostics=null;renderImportPreview([])};
+$('#dual-question-file').onchange=e=>readDualFile(e,'question');$('#dual-answer-file').onchange=e=>readDualFile(e,'answer');$('#parse-dual-import-btn').onclick=parseDualImport;$('#clear-dual-import-btn').onclick=()=>{$('#dual-question-text').value='';$('#dual-answer-text').value='';lastDualDocxImageMapV2=null;importCache=[];importSelected.clear();importDiagnostics=null;renderImportPreview([])};$('#dual-load-sample-btn').onclick=loadDualSample;$('#revalidate-import-btn').onclick=()=>renderImportPreview(importCache);
 $('#edit-close-btn').onclick=closeEditModal;$('#edit-save-btn').onclick=saveEditQuestion;$('#edit-delete-btn').onclick=deleteEditQuestion;const pf=$('#import-preview-filter');if(pf)pf.onchange=e=>{importPreviewFilter=e.target.value;renderImportPreview(importCache)};const bid=$('#batch-delete-import-btn');if(bid)bid.onclick=batchDeleteImportSelected;const cis=$('#clear-import-selection-btn');if(cis)cis.onclick=()=>{importSelected.clear();renderImportPreview(importCache)};
 $('#dedupe-btn').onclick=dedupeActiveBank;$('#rename-bank-btn').onclick=renameActiveBank;$('#duplicate-bank-btn').onclick=duplicateActiveBank;$('#new-empty-bank-btn').onclick=newEmptyBank;$('#merge-bank-btn').onclick=mergeBankIntoActive;$('#bank-sort-mode').onchange=renderBankList;$('#start-practice-btn').onclick=startPractice;$('#reset-practice-btn').onclick=()=>{exitPracticeFocus();$('#practice-card').innerHTML='<div class="empty">选择条件后点击“开始练习”。</div>';practice={items:[],idx:0,answered:0,correct:0,wrong:0,start:0};$('#practice-progress').textContent='0 / 0';syncPracticeStartUiV58916(true)};
 $('#start-exam-btn').onclick=startExam;$('#submit-exam-btn').onclick=()=>submitExam(false);$('#clear-wrong-btn').onclick=()=>{if(confirm('确定清空当前题库错题本？')){state.wrongBook[activeBank().id]=[];saveSilent();renderAll()}};
@@ -301,7 +323,16 @@ function setImportBankNameFromFile(fileName){
   }
 }
 
-function saveSilent(){localStorage.setItem(KEY,serializeState())}
+function saveSilent(){
+  if(window.MisakaWebStorage&&window.MisakaWebStorage.isReady()){
+    window.MisakaWebStorage.scheduleSave(state,false);
+  }else{
+    localStorage.setItem(KEY,serializeState());
+  }
+  if(window.MisakaWebCloud&&typeof window.MisakaWebCloud.captureLocalChange==='function'){
+    window.MisakaWebCloud.captureLocalChange();
+  }
+}
 
 function normalizeBankGroupNameV58(value){
   return String(value??'').replace(/\s+/g,' ').trim().slice(0,60);
@@ -513,6 +544,7 @@ function renderBankList(){
   $$('[data-exportbank]').forEach(x=>x.onclick=()=>exportBankById(x.dataset.exportbank));
   $$('[data-delbank]').forEach(x=>x.onclick=()=>deleteBanksV32([x.dataset.delbank]));
   renderBankToolbarV28();renderExportBankSummaryV23();
+  if(window.MisakaWebLists)window.MisakaWebLists.ensureBanksManageWidgets();
 }
 function renderBankToolbarV28(){
   const sel=$('#bank-current-select-v28');
@@ -521,7 +553,7 @@ function renderBankToolbarV28(){
   sel.innerHTML=state.banks.map(b=>`<option value="${esc(b.id)}">${esc(bankPathLabelV58(b))}（${b.questions.length}题）</option>`).join('')||'<option value="">暂无题库</option>';
   sel.value=old||state.activeBankId||'';
 }
-function renderBankPreview(){const qs=activeBank().questions.slice(0,300);$('#bank-preview tbody').innerHTML=qs.map((q,i)=>`<tr><td>${i+1}</td><td>${label(q.type)}</td><td>${esc(short(q.question,80))}</td><td>${esc((q.answer||q.answerKeys||[]).join(''))}</td><td>${esc(q.category||q.topic||'')}</td><td>${esc(q.score||'默认')}</td></tr>`).join('')}
+function renderBankPreview(){if(window.MisakaWebLists){window.MisakaWebLists.renderBankDetailPanel();return}const qs=activeBank().questions.slice(0,300);$('#bank-preview tbody').innerHTML=qs.map((q,i)=>`<tr><td>${i+1}</td><td>${label(q.type)}</td><td>${esc(short(q.question,80))}</td><td>${esc((q.answer||q.answerKeys||[]).join(''))}</td><td>${esc(q.category||q.topic||'')}</td><td>${esc(q.score||'默认')}</td></tr>`).join('')}
 function countTypes(qs){return qs.reduce((a,q)=>{a[q.type]=(a[q.type]||0)+1;return a},{single:0,multiple:0,multi:0,judge:0,blank:0,short:0})}
 function label(t){return TYPE_LABEL[t]||t||'未知'}
 /* MISAKA_WEB_V58_9_14_MULTI_BLANK_SYNC_START */
@@ -575,21 +607,26 @@ function normalizeQuestion(q,i=0){
   let options=[];
   const richFieldsV57=q&&q.richContent&&typeof q.richContent==='object'?(q.richContent.fields&&typeof q.richContent.fields==='object'?q.richContent.fields:q.richContent):null;
   const richOptionsV57=richFieldsV57&&Array.isArray(richFieldsV57.options)?richFieldsV57.options:[];
+  const rawOptionsForAnalysisV8=Array.isArray(q.options)?q.options:(Array.isArray(q.choices)?q.choices:(richOptionsV57.length?richOptionsV57:null));
   if(Array.isArray(q.options)){
-    options=q.options.map((o,j)=>typeof o==='string'?{key:String.fromCharCode(65+j),text:o}:{key:normalizeOptionKey(o.key||o.label||o.value||String.fromCharCode(65+j)),text:pickRichOptionTextV57(q,j,o).trim()}).filter(o=>o.text);
+    options=q.options.map((o,j)=>typeof o==='string'?{key:String.fromCharCode(65+j),text:o,analysis:''}:{key:normalizeOptionKey(o.key||o.label||o.value||String.fromCharCode(65+j)),text:pickRichOptionTextV57(q,j,o).trim(),analysis:String(o.analysis||'').trim()}).filter(o=>o.text);
   }else if(Array.isArray(q.choices)){
-    options=q.choices.map((o,j)=>typeof o==='string'?{key:String.fromCharCode(65+j),text:o}:{key:normalizeOptionKey(o.key||o.label||o.value||String.fromCharCode(65+j)),text:pickRichOptionTextV57(q,j,o).trim()}).filter(o=>o.text);
+    options=q.choices.map((o,j)=>typeof o==='string'?{key:String.fromCharCode(65+j),text:o,analysis:''}:{key:normalizeOptionKey(o.key||o.label||o.value||String.fromCharCode(65+j)),text:pickRichOptionTextV57(q,j,o).trim(),analysis:String(o.analysis||'').trim()}).filter(o=>o.text);
   }else if(richOptionsV57.length){
     options=richOptionsV57.map((o,j)=>{
       const text=typeof o==='string'?o:String((o&&(o.text??o.markdown??o.sourceText??o.fallbackText??o.plainText))??'');
       const key=typeof o==='object'&&o?normalizeOptionKey(o.key||o.label||o.value||String.fromCharCode(65+j)):String.fromCharCode(65+j);
-      return {key,text:text.trim()};
+      const analysis=typeof o==='object'&&o?String(o.analysis||'').trim():'';
+      return {key,text:text.trim(),analysis};
     }).filter(o=>o.text);
   }else{
     const keys='ABCDEFG';
-    for(const k of keys){ if(q[k]!=null||q[k.toLowerCase()]!=null) options.push({key:k,text:String(q[k]??q[k.toLowerCase()]??'').trim()}); }
+    for(const k of keys){ if(q[k]!=null||q[k.toLowerCase()]!=null) options.push({key:k,text:String(q[k]??q[k.toLowerCase()]??'').trim(),analysis:''}); }
   }
   options=repairStandaloneOptionLabels(mergeDuplicateOptions(repairEmbeddedOptions(options.filter(o=>o.text))));
+  if(window.MisakaStateAdapter&&rawOptionsForAnalysisV8){
+    options=window.MisakaStateAdapter.preserveOptionAnalysis(rawOptionsForAnalysisV8,options);
+  }
   let questionText=pickRichTextFieldV57(q,'question',q.question||q.title||q.stem||'').trim();
   const stemImageRepairV588=repairStemImageOptionMisplacementV588(questionText,options,q.group||q.category||'');
   questionText=stemImageRepairV588.question;
@@ -620,6 +657,9 @@ function normalizeQuestion(q,i=0){
   }
   if(type==='judge'){
     options=normalizeJudgeOptions(options);
+    if(window.MisakaStateAdapter&&rawOptionsForAnalysisV8){
+      options=window.MisakaStateAdapter.preserveOptionAnalysis(rawOptionsForAnalysisV8,options);
+    }
   }
   if(isTextType(type)){
     answer=splitTextAnswer((Array.isArray(rawAnswer)&&rawAnswer.length)?rawAnswer.join('；'):(rawAnswer||answer.join('；')));
@@ -633,16 +673,23 @@ function normalizeQuestion(q,i=0){
     options=imageTokensToChoiceOptionsV589(analysisImageOptionsV589);
     analysisText=stripAnswerPrefix(stripInlineImageTokensV589(analysisText)).replace(/^[A-G]{1,7}[。．.、，,；;：:\s]*$/i,'').trim();
   }
-  if(analysisText&&answer.length&&!/^\s*(?:答案|【\s*答案\s*】|正确答案|参考答案)/.test(analysisText)){
+  if(!q._harmonyParsed&&analysisText&&answer.length&&!/^\s*(?:答案|【\s*答案\s*】|正确答案|参考答案)/.test(analysisText)){
     const ansLabel=answer.join('');
     if(ansLabel&&!new RegExp('^\\s*(?:【?答案】?\\s*[:：]?\\s*)?'+ansLabel.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+'(?:[。．.、，,：:；;]|\\s)').test(analysisText)){
       analysisText='答案：'+ansLabel+'。'+analysisText.replace(/^[。．.、，,：:；;\s]+/,'');
     }
   }
-  const normalizedQuestion={id:q.id||makeId('q',i),type,number:q.number||i+1,volume:q.volume||'',group:q.group||'',question:questionText,options,answer,analysis:analysisText,category:q.category||q.topic||q.group||'',images:structuredImages,score:Number(q.score||0)||undefined,subject:q.subject||'',grade:q.grade||'',difficulty:q.difficulty||'',knowledgePoints:Array.isArray(q.knowledgePoints)?q.knowledgePoints:[],tags:Array.isArray(q.tags)?q.tags:[],source:q.source||'',sourceFileId:q.sourceFileId||'',version:Number(q.version||1)||1,reviewStatus:q.reviewStatus||'approved',aiConfidence:q.aiConfidence==null?null:Number(q.aiConfidence),warnings:Array.isArray(q.warnings)?q.warnings:[],normalized:normalizeText(questionText)};
+  const finalOptionsV8=options.map(o=>({key:o.key,text:o.text,analysis:String(o.analysis||'').trim()}));
+  const keepNumberV8=(q.number!==undefined&&q.number!==null&&String(q.number).trim()!=='')?q.number:(i+1);
+  const normalizedQuestion={id:q.id||makeId('q',i),type,number:keepNumberV8,volume:q.volume||'',group:q.group||'',question:questionText,options:finalOptionsV8,answer,analysis:analysisText,category:q.category||q.topic||q.group||'',images:structuredImages,score:Number(q.score||0)||undefined,subject:q.subject||'',grade:q.grade||'',difficulty:q.difficulty||'',knowledgePoints:Array.isArray(q.knowledgePoints)?q.knowledgePoints:[],tags:Array.isArray(q.tags)?q.tags:[],source:q.source||'',sourceFileId:q.sourceFileId||'',version:Number(q.version||1)||1,reviewStatus:q.reviewStatus||'approved',aiConfidence:q.aiConfidence==null?null:Number(q.aiConfidence),warnings:Array.isArray(q.warnings)?q.warnings:[],normalized:normalizeText(questionText)};
+  if(q._harmonyParsed)normalizedQuestion._harmonyParsed=true;
   if(Array.isArray(q.blankAnswers))normalizedQuestion.blankAnswers=cloneBlankAnswersV58914(blankAnswersV58914);
   if(Array.isArray(recruitmentOptionsV58915)&&recruitmentOptionsV58915.length>=2){
-    normalizedQuestion.options=recruitmentOptionsV58915.map(o=>({key:normalizeOptionKey(o.key),text:String(o.text||'').trim()})).filter(o=>o.text);
+    let nextRecOpts=recruitmentOptionsV58915.map(o=>({key:normalizeOptionKey(o.key),text:String(o.text||'').trim(),analysis:String(o.analysis||'').trim()})).filter(o=>o.text);
+    if(window.MisakaStateAdapter&&rawOptionsForAnalysisV8){
+      nextRecOpts=window.MisakaStateAdapter.preserveOptionAnalysis(rawOptionsForAnalysisV8,nextRecOpts);
+    }
+    normalizedQuestion.options=nextRecOpts;
     normalizedQuestion.answer=normalizeAnswer(normalizedQuestion.answer,normalizedQuestion.options,normalizedQuestion.type);
     attachRecruitmentOptionsV58915(normalizedQuestion,normalizedQuestion.options);
   }
@@ -946,7 +993,18 @@ function replaceAllImportTextV51(){
     setFindStatusV51(cfg.replacement?`已替换 ${count} 处。`:`已删除 ${count} 处。`,'ok');
   }catch(err){setFindStatusV51(err.message||String(err),'danger');}
 }
-function loadSample(){$('#import-bank-name').value='C1导入示例题库';$('#import-text').value=`1. 机动车驾驶人初次申领驾驶证后的实习期是多长时间？
+function loadSample(){
+  if(window.MisakaWebImporter&&typeof window.MisakaWebImporter.getStandard10SampleText==='function'){
+    const textEl=$('#import-text');
+    if(textEl)delete textEl.dataset.tableImportV49;
+    tableImportResultV49=null;
+    lastDocxImageMapV2=null;
+    $('#import-bank-name').value='标准题库格式示例（10题含A3/B1/逐项解析）';
+    if(textEl)textEl.value=window.MisakaWebImporter.getStandard10SampleText();
+    toast('已填入 10 题标准示例，点击“开始识别”即可体验 A3/B1 与逐项解析。','ok');
+    return;
+  }
+  $('#import-bank-name').value='C1导入示例题库';$('#import-text').value=`1. 机动车驾驶人初次申领驾驶证后的实习期是多长时间？
 A. 6个月
 B. 12个月
 C. 16个月
@@ -962,11 +1020,13 @@ B、错误
 A、降低车速(正确答案)
 B、加大跟车距离(正确答案)
 C、避免急刹急打方向(正确答案)
-D、高速通过积水路段`}
+D、高速通过积水路段`;
+}
 async function readImportFile(e){
   const file=e.target.files[0];
   if(!file)return;
   setImportBankNameFromFile(file.name);
+  lastDocxImageMapV2=null;
   try{
     toast('正在读取文件，请稍候……','warn');
     if(isUnsupportedSpreadsheetFileV49(file))throw new Error('暂不支持 .xls / .xlsm，请在 Excel 或 WPS 中另存为 .xlsx 或 .csv 后导入');
@@ -976,7 +1036,7 @@ async function readImportFile(e){
       return;
     }
     tableImportResultV49=null;
-    const text=await readFileToText(file);
+    const text=await readFileToText(file,'single');
     const textEl=$('#import-text');
     if(textEl){textEl.value=text;delete textEl.dataset.tableImportV49;}
     toast(`文件读取完成：提取到 ${text.split(/\n+/).filter(Boolean).length} 行文本。请点击“开始识别”。`,'ok');
@@ -987,9 +1047,10 @@ async function readImportFile(e){
 async function readDualFile(e,kind){
   const file=e.target.files[0];
   if(!file)return;
+  if(kind==='question')lastDualDocxImageMapV2=null;
   try{
     toast(`正在读取${kind==='question'?'题目':'答案'}文件，请稍候……`,'warn');
-    const text=await readFileToText(file);
+    const text=await readFileToText(file,kind==='question'?'dual-question':'dual-answer');
     if(kind==='question'){
       $('#dual-question-text').value=text;
       setImportBankNameFromFile(file.name);
@@ -1001,11 +1062,15 @@ async function readDualFile(e,kind){
     toast('文件读取失败：'+err.message+'。');
   }
 }
-async function readFileToText(file){
+async function readFileToText(file,targetKind='single'){
   const lower=file.name.toLowerCase();
-  if(lower.endsWith('.docx'))return await extractDocxText(file);
+  if(lower.endsWith('.docx'))return await extractDocxText(file,targetKind);
   if(lower.endsWith('.doc'))throw new Error('暂不支持旧版 .doc，请先在 Word/WPS 中另存为 .docx 后导入');
   if(isUnsupportedSpreadsheetFileV49(file))throw new Error('暂不支持 .xls / .xlsm，请在 Excel 或 WPS 中另存为 .xlsx 或 .csv 后导入');
+  if(lower.endsWith('.xlsx')&&window.MisakaWebImporter&&typeof window.MisakaWebImporter.decodeXlsxArrayBuffer==='function'){
+    const decoded=await window.MisakaWebImporter.decodeXlsxArrayBuffer(await file.arrayBuffer());
+    return decoded.text||'';
+  }
   if(lower.endsWith('.pdf'))return await extractPdfText(file);
   return await readPlainTextFileV49(file);
 }
@@ -1040,11 +1105,11 @@ async function readTableImportFileV49(file){
 }
 function applyTableImportResultV49(result,fileName){
   tableImportResultV49=result;
-  importCache=(result.questions||[]).map((q,i)=>normalizeQuestion(q,i)).filter(q=>q.question);
+  importCache=(result.questions||[]).map((q,i)=>q&&q._harmonyParsed?{...q,normalized:normalizeText(q.question||'')}:normalizeQuestion(q,i)).filter(q=>q.question);
   if(!shouldKeepImportAnalysis())stripImportAnalysis(importCache);
-  importWarnings=[];
+  importWarnings=(result.warnings||[]).map(w=>typeof w==='string'?w:(w&&w.questionNumber?`第${w.questionNumber}题：${w.message}`:(w&&w.message?w.message:''))).filter(Boolean);
   importReport=result.report||`解析策略：Excel/CSV 表格题库解析。`;
-  importDiagnostics={mode:'Excel/CSV 表格题库解析',strategy:'表格题库解析',profile:{tableImport:true},candidates:[{name:'表格题库解析',questions:importCache.length,score:importCache.length*12,warnings:collectImportWarnings(importCache)}],expected:{total:importCache.length,types:{}},stats:countTypes(importCache),warnings:result.warnings||[]};
+  importDiagnostics={mode:'Excel/CSV 表格题库解析',strategy:'表格题库解析',profile:{tableImport:true},candidates:[{name:'表格题库解析',questions:importCache.length,score:importCache.length*12,warnings:collectImportWarnings(importCache)}],expected:{total:importCache.length,types:{}},stats:countTypes(importCache),warnings:importWarnings};
   importSelected.clear();
   importPreviewFilter='priority';
   const textEl=$('#import-text');
@@ -1189,6 +1254,9 @@ function xlsxCellValueV49(attrs,body,sharedStrings){
   return raw;
 }
 function tableSheetsToQuestionsV49(sheets,fileName){
+  if(window.MisakaWebImporter&&typeof window.MisakaWebImporter.parseTableSheets==='function'){
+    return window.MisakaWebImporter.parseTableSheets(sheets,fileName);
+  }
   const questions=[];const warnings=[];const sheetSummary=[];
   for(const sheet of (sheets||[])){
     const rows=(sheet.rows||[]).filter(r=>(r||[]).some(c=>String(c||'').trim()));
@@ -1317,8 +1385,24 @@ function extractTableAnswerAnalysisV49(text){
   if(m)return {answer:m[1].trim(),analysis:m[2].trim()};
   return {answer:s,analysis:''};
 }
-async function extractDocxText(file){
+async function extractDocxText(file,targetKind='single'){
   const buf=await file.arrayBuffer();
+  if(window.MisakaWebImporter&&typeof window.MisakaWebImporter.decodeDocxArrayBuffer==='function'){
+    const decoded=await window.MisakaWebImporter.decodeDocxArrayBuffer(buf,{
+      mediaConverter:async(bytes,mime,no,entryName,id)=>{
+        if(/^image\/(?:png|jpe?g|gif|webp|bmp)$/i.test(mime)){
+          const md=await makeOptimizedDocxImageMarkdown(bytes,mime,no,entryName);
+          const m=String(md||'').match(/\((data:[^)]+)\)/);
+          const dataUrl=m?m[1]:'';
+          if(dataUrl)return {id,dataUrl,localPath:dataUrl,sourceName:entryName.split('/').pop()||`DOCX图片${no}`,order:no,sizeBytes:bytes.length};
+        }
+        return `【DOCX图片${no}：${entryName.split('/').pop()}，当前浏览器可能无法直接显示】`;
+      }
+    });
+    if(targetKind==='single')lastDocxImageMapV2=decoded.imageMap||null;
+    else if(targetKind==='dual-question')lastDualDocxImageMapV2=decoded.imageMap||null;
+    return decoded.text||'';
+  }
   const entries=parseZipEntries(buf);
   const doc=entries.find(e=>e.name==='word/document.xml');
   if(!doc)throw new Error('未找到 word/document.xml，可能不是有效 .docx 文件');
@@ -1896,10 +1980,16 @@ function joinPdfText(acc,cur){
   return acc+cur;
 }
 
+function formatHarmonyWarningsForUiV2(warnings){
+  return (warnings||[])
+    .filter(w=>w&&w.level!=='NORMAL'&&w.message)
+    .map(w=>w.questionNumber?`第${w.questionNumber}题：${w.message}`:w.message);
+}
 function parseImport(){
   const textEl=$('#import-text');
   const text=textEl.value.trim();
   const strategy=$('#import-strategy')?.value||'auto';
+  const mode=$('#import-mode')?.value||'auto';
   if(tableImportResultV49&&textEl?.dataset.tableImportV49==='1'){
     applyTableImportResultV49(tableImportResultV49,$('#import-bank-name')?.value||'表格题库');
     return;
@@ -1907,7 +1997,40 @@ function parseImport(){
   if(!text){toast('请先粘贴或上传题库文本。','warn','导入未开始');return}
   try{
     importWarnings=[];importReport='';importDiagnostics=null;
-    if($('#import-mode').value==='json'||text.startsWith('[')||text.startsWith('{')){
+    if(window.MisakaWebImporter&&mode!=='wenjuanxing'){
+      let res=window.MisakaWebImporter.parseSingleText(text,strategy,lastDocxImageMapV2);
+      if(mode==='json'&&(!res.questions||!res.questions.length)){
+        try{
+          const data=JSON.parse(text);
+          const arr=Array.isArray(data)?data:(data.questions||[]);
+          if(arr.length){
+            importCache=arr.map(normalizeQuestion).filter(q=>q.question);
+            if(!shouldKeepImportAnalysis())stripImportAnalysis(importCache);
+            importReport='解析策略：JSON结构化导入。';
+            importDiagnostics={mode:'JSON结构化导入',strategy:'JSON结构化导入',profile:{},candidates:[{name:'JSON结构化导入',questions:importCache.length,score:importCache.length*10,warnings:collectImportWarnings(importCache)}],expected:{total:0,types:{}},stats:countTypes(importCache)};
+            importSelected.clear();renderImportPreview(importCache);$('#confirm-import-btn').disabled=!importCache.length;
+            const warnings=collectSoftRiskWarnings(importCache,{});
+            if(importCache.length)showNotice('识别完成',summarizeImportResult(importCache,warnings),warnings.length?'warn':'ok');
+            else showNotice('识别失败','没有识别到有效题目。','danger');
+            return;
+          }
+        }catch(_){}
+      }
+      importCache=res.questions||[];
+      if(!shouldKeepImportAnalysis())stripImportAnalysis(importCache);
+      const harmonyWarnings=formatHarmonyWarningsForUiV2(res.warnings);
+      importWarnings=harmonyWarnings;
+      importReport='解析策略：'+res.report+'。';
+      importDiagnostics={mode:'Harmony 解析引擎',strategy:res.report,profile:{},candidates:[{name:res.report,questions:importCache.length,score:importCache.length*10,warnings:harmonyWarnings}],expected:{total:0,types:{}},stats:countTypes(importCache),notes:res.diagnostics?.notes||[]};
+      importSelected.clear();
+      renderImportPreview(importCache);
+      $('#confirm-import-btn').disabled=!importCache.length;
+      const mergedWarnings=[...new Set(harmonyWarnings.concat(collectSoftRiskWarnings(importCache,{})))];
+      if(importCache.length)showNotice('识别完成',summarizeImportResult(importCache,mergedWarnings),mergedWarnings.length?'warn':'ok');
+      else showNotice('识别失败',harmonyWarnings[0]||'没有识别到有效题目。请检查题号、选项或答案格式，也可以先粘贴纯文本后再试。','danger');
+      return;
+    }
+    if(mode==='json'||text.startsWith('[')||text.startsWith('{')){
       const data=JSON.parse(text);const arr=Array.isArray(data)?data:(data.questions||[]);
       importCache=arr.map(normalizeQuestion).filter(q=>q.question);importReport='解析策略：JSON结构化导入。';importDiagnostics={mode:'JSON结构化导入',strategy:'JSON结构化导入',profile:{},candidates:[{name:'JSON结构化导入',questions:importCache.length,score:importCache.length*10,warnings:collectImportWarnings(importCache)}],expected:{total:0,types:{}},stats:countTypes(importCache)};
       if(!shouldKeepImportAnalysis())stripImportAnalysis(importCache);
@@ -1959,8 +2082,24 @@ function parseDualImport(){
   try{
     importWarnings=[];importReport='';
     const qStrategy=$('#import-strategy')?.value||'auto';
-    const questions=parseTextQuestions(qText,qStrategy).map((q,i)=>({...q,answer:[],number:q.number||i+1}));
     const mode=$('#dual-match-mode').value;
+    if(window.MisakaWebImporter&&typeof window.MisakaWebImporter.parseDualText==='function'){
+      const res=window.MisakaWebImporter.parseDualText(qText,aText,mode,qStrategy,lastDualDocxImageMapV2);
+      importCache=res.questions||[];
+      if(!shouldKeepImportAnalysis())stripImportAnalysis(importCache);
+      const harmonyWarnings=formatHarmonyWarningsForUiV2(res.warnings);
+      importWarnings=harmonyWarnings;
+      importReport='解析策略：双文件导入（Harmony）；实际采用：'+res.report+'。';
+      importDiagnostics={mode:'双文件导入（Harmony）',strategy:res.report,matchMode:mode,chosenMatchMode:res.report,answerCount:res.diagnostics?.answeredCount||0,questionCount:importCache.length,stats:countTypes(importCache),profile:{},candidates:[{name:res.report,questions:importCache.length,score:importCache.length*10,warnings:harmonyWarnings}],expected:{total:0,types:{}}};
+      importSelected.clear();
+      renderImportPreview(importCache);
+      $('#confirm-import-btn').disabled=!importCache.length;
+      const warnings=[...new Set(harmonyWarnings.concat(collectSoftRiskWarnings(importCache,{})))];
+      if(importCache.length)showNotice('双文件合并完成',`共识别 ${importCache.length} 道题，合并策略：${res.report}。${warnings.length?`存在 ${warnings.length} 条提示，请在预览中确认。`:'未发现明显异常。'}`,warnings.length?'warn':'ok');
+      else showNotice('双文件合并失败','没有得到可导入题目，请检查题目文件和答案文件的对应方式。','danger');
+      return;
+    }
+    const questions=parseTextQuestions(qText,qStrategy).map((q,i)=>({...q,answer:[],number:q.number||i+1}));
     const resolved=resolveDualAnswerCandidates(questions,aText,mode);
     const answerEntries=resolved.answerEntries||[];
     const result=resolved.result||mergeQuestionAnswers(questions,answerEntries,mode);
@@ -5176,6 +5315,10 @@ function collectImportWarnings(arr){
   return warnings;
 }
 function cleanImportedQuestion(q){
+  if(q&&q._harmonyParsed){
+    const {_harmonyParsed,...clean}=q;
+    return {...clean,normalized:normalizeText(clean.question||'')};
+  }
   const fixed=cleanQuestionStemAndAnswer(q.question,q.answer,q.type,q.options||[]);
   return {...q,question:fixed.question,answer:isTextType(q.type)?splitTextAnswer(fixed.answer.join('；')):normalizeAnswer(fixed.answer,q.options||[],q.type),normalized:normalizeText(fixed.question)};
 }
@@ -5440,7 +5583,7 @@ function renderImportPreview(arr){
   const filterLabel={priority:'异常优先',problem:'仅异常',normal:'仅正常',all:'全部'}[importPreviewFilter]||'异常优先';
   const report=importReport?`<div class="import-report">${esc(importReport)}</div>`:'';
   renderImportReportPanel(arr, rows, warnings);
-  const aiBtnHtml=arr.length?` <button class="ghost" id="ai-gen-analysis-btn" type="button" style="margin-top:8px">AI 生成解析（${isAiConfigured()?'已配置':'需先配置'}）</button>`:'';
+  const aiBtnHtml=(!window.MisakaWebAI&&arr.length)?` <button class="ghost" id="ai-gen-analysis-btn" type="button" style="margin-top:8px">AI 生成解析（${isAiConfigured()?'已配置':'需先配置'}）</button>`:'';
   $('#import-summary').innerHTML=arr.length?`${report}<b>识别到 ${arr.length} 道题，当前显示 ${shown.length} 道（${filterLabel}），已选择 ${importSelected.size} 道。</b>${aiBtnHtml}${warnings.length?'<br>警告 '+warnings.length+' 条：<br>'+warnings.slice(0,12).map(esc).join('<br>')+(warnings.length>12?'<br>……':''):'<br>未发现明显异常。'}`:'尚未识别到题目。';
   $('#import-summary').className='notice '+(warnings.length?'warn':'ok');
   const pf=$('#import-preview-filter');if(pf&&pf.value!==importPreviewFilter)pf.value=importPreviewFilter;
@@ -5452,6 +5595,7 @@ function renderImportPreview(arr){
   $$('[data-select-import]').forEach(cb=>cb.onchange=()=>{const i=Number(cb.dataset.selectImport);if(cb.checked)importSelected.add(i);else importSelected.delete(i);renderImportPreview(importCache)});
   $$('[data-edit-import]').forEach(btn=>btn.onclick=()=>openEditQuestion(Number(btn.dataset.editImport)));
   $$('[data-delete-import]').forEach(btn=>btn.onclick=()=>{const i=Number(btn.dataset.deleteImport);if(confirm('删除这道识别结果？')){importCache.splice(i,1);importSelected=new Set([...importSelected].map(x=>x>i?x-1:x).filter(x=>x!==i));renderImportPreview(importCache)}});
+  if(window.MisakaWebAI&&typeof window.MisakaWebAI.mountImportAiToolbar==='function'){window.MisakaWebAI.mountImportAiToolbar(importCache,()=>renderImportPreview(importCache));}
   const aiAnalysisBtn=$('#ai-gen-analysis-btn');
   if(aiAnalysisBtn)aiAnalysisBtn.onclick=async()=>{
     if(!isAiConfigured()){toast('请先在设置/导出页配置 AI 接口。','warn');return}
@@ -5575,8 +5719,50 @@ function syncEditBlankUiV58914(){
   if(enable)enable.classList.toggle('hidden',!blankType||editMultiBlankEnabledV58914);
   if(blankType&&editMultiBlankEnabledV58914)renderEditBlankGroupsV58914();
 }
+function isObjectiveOptionAnalysisTypeV2(type){
+  const t=String(type||'').toLowerCase();
+  return t==='single'||t==='multiple'||t==='multi'||t==='judge';
+}
+function collectEditOptionAnalysesV2(){
+  const map={};
+  $$('#edit-option-analyses-list [data-opt-analysis-key]').forEach(input=>{
+    const key=String(input.dataset.optAnalysisKey||'').trim().toUpperCase();
+    if(key)map[key]=String(input.value||'').trim();
+  });
+  return map;
+}
+function renderEditOptionAnalysesV2(type,options,prevMap=null){
+  const wrap=$('#edit-option-analyses-wrap');
+  const list=$('#edit-option-analyses-list');
+  if(!wrap||!list)return;
+  const opts=Array.isArray(options)?options:[];
+  if(!isObjectiveOptionAnalysisTypeV2(type)||!opts.length){
+    wrap.classList.add('hidden');
+    wrap.hidden=true;
+    wrap.style.display='none';
+    list.innerHTML='';
+    return;
+  }
+  wrap.classList.remove('hidden');
+  wrap.hidden=false;
+  wrap.style.display='block';
+  list.innerHTML=opts.map(o=>{
+    const key=String(o.key||'').trim().toUpperCase();
+    const val=prevMap&&Object.prototype.hasOwnProperty.call(prevMap,key)?prevMap[key]:String(o.analysis||'');
+    return `<label>选项 ${esc(key)} 解析<input data-opt-analysis-key="${esc(key)}" value="${esc(val)}" placeholder="选项 ${esc(key)} 解析（可空）" /></label>`;
+  }).join('');
+}
 function bindMultiBlankEditorV58914(){
-  const type=$('#edit-type');if(type)type.onchange=()=>{if(type.value!=='blank')editMultiBlankEnabledV58914=false;syncEditBlankUiV58914()};
+  const type=$('#edit-type');
+  if(type)type.onchange=()=>{
+    if(type.value!=='blank')editMultiBlankEnabledV58914=false;
+    syncEditBlankUiV58914();
+    renderEditOptionAnalysesV2(type.value,parseOptionsText($('#edit-options')?.value||''),collectEditOptionAnalysesV2());
+  };
+  const optEl=$('#edit-options');
+  if(optEl)optEl.addEventListener('input',()=>{
+    renderEditOptionAnalysesV2($('#edit-type')?.value||'single',parseOptionsText(optEl.value),collectEditOptionAnalysesV2());
+  });
   const question=$('#edit-question');if(question)question.addEventListener('input',updateEditBlankCountTipV58914);
   const add=$('#edit-add-blank-btn-v58914');if(add)add.onclick=()=>{editBlankGroupsV58914=collectEditBlankGroupsV58914();editBlankGroupsV58914.push(['']);renderEditBlankGroupsV58914()};
   const enable=$('#edit-enable-multi-blank-btn-v58914');if(enable)enable.onclick=()=>{const count=Math.max(1,explicitBlankCountV58914($('#edit-question')?.value||''));const old=String($('#edit-answer')?.value||'').trim();editBlankGroupsV58914=Array.from({length:count},(_,i)=>i===0&&count===1&&old?[old]:['']);editMultiBlankEnabledV58914=true;syncEditBlankUiV58914();$('#edit-status').textContent='已启用逐空答案，请为每个题空填写主答案。';$('#edit-status').className='notice warn'};
@@ -5587,6 +5773,7 @@ function openEditQuestion(i){
   $('#edit-index').value=i;$('#edit-type').value=q.type||'single';$('#edit-question').value=q.question||'';$('#edit-answer').value=isTextType(q.type)?(q.answer||[]).join(' || '):(q.answer||[]).join('');$('#edit-analysis').value=q.analysis||'';$('#edit-category').value=q.category||q.group||'';$('#edit-score').value=q.score||'';
   editMultiBlankEnabledV58914=isMultiBlankQuestionV58914(q);editBlankGroupsV58914=editMultiBlankEnabledV58914?cloneBlankAnswersV58914(q.blankAnswers):[];
   $('#edit-options').value=(q.options||[]).map(o=>`${o.key}. ${o.text}`).join('\n');
+  renderEditOptionAnalysesV2(q.type||'single',q.options||[]);
   $('#edit-status').textContent='可修改后保存。';$('#edit-status').className='notice';syncEditBlankUiV58914();
   $('#edit-modal').classList.remove('hidden');$('#edit-modal').setAttribute('aria-hidden','false');
 }
@@ -5605,7 +5792,16 @@ function parseOptionsText(text){
 }
 function saveEditQuestion(){
   const i=Number($('#edit-index').value);if(!importCache[i])return;
-  const type=$('#edit-type').value;const options=parseOptionsText($('#edit-options').value);
+  const type=$('#edit-type').value;let options=parseOptionsText($('#edit-options').value);
+  const hasAnalysisInputs=$$('#edit-option-analyses-list [data-opt-analysis-key]').length>0;
+  if(isObjectiveOptionAnalysisTypeV2(type)&&hasAnalysisInputs){
+    const editedMap=collectEditOptionAnalysesV2();
+    options=options.map(o=>({...o,analysis:String(editedMap[String(o.key||'').trim().toUpperCase()]||'').trim()}));
+  }else if(isObjectiveOptionAnalysisTypeV2(type)&&window.MisakaStateAdapter&&Array.isArray(importCache[i].options)){
+    options=window.MisakaStateAdapter.preserveOptionAnalysis(importCache[i].options,options);
+  }else{
+    options=options.map(o=>({...o,analysis:''}));
+  }
   const raw={...importCache[i],type,question:$('#edit-question').value.trim(),options,answer:isTextType(type)?splitTextAnswer($('#edit-answer').value):splitAnswer($('#edit-answer').value),analysis:$('#edit-analysis').value.trim(),category:$('#edit-category').value.trim(),score:$('#edit-score').value};
   if(type==='blank'&&editMultiBlankEnabledV58914){
     const groups=collectEditBlankGroupsV58914();const missing=groups.findIndex(group=>!String(group[0]||'').trim());
@@ -5633,8 +5829,8 @@ function confirmImport(){
     const target=state.banks.find(b=>b.id===targetId);
     if(!target){showNotice('追加失败','没有找到要追加的目标题库，请先选择已有题库。','danger');return}
     const before=(target.questions||[]).length;
-    const incoming=importCache.map((q,i)=>cleanImportedQuestion({...q,id:makeId('q',before+i+1),number:before+i+1}));
-    target.questions=[...(target.questions||[]),...incoming].map((q,i)=>({...q,number:i+1}));
+    const incoming=importCache.map((q,i)=>{const num=String(q.number??'').trim();return cleanImportedQuestion({...q,id:makeId('q',before+i+1),number:num||String(before+i+1)});});
+    target.questions=[...(target.questions||[]),...incoming].map((q,i)=>({...q,number:String(q.number??'').trim()||String(i+1)}));
     target.updatedAt=now();
     setPracticeBankScopeV8916(target.id,true);
     saveSilent();renderAll();
@@ -5644,13 +5840,30 @@ function confirmImport(){
   }
   const name=$('#import-bank-name').value.trim()||'导入题库';
   const groupName=readImportBankGroupV58();
-  const bank={id:makeId('bank'),name,groupName,createdAt:now(),updatedAt:now(),questions:importCache.map((q,i)=>cleanImportedQuestion({...q,id:makeId('q',i),number:i+1}))};
+  const bank={id:makeId('bank'),name,groupName,createdAt:now(),updatedAt:now(),questions:importCache.map((q,i)=>{const num=String(q.number??'').trim();return cleanImportedQuestion({...q,id:makeId('q',i),number:num||String(i+1)});})};
   state.banks.push(bank);setPracticeBankScopeV8916(bank.id,true);saveSilent();renderAll();
   showNotice('导入成功',`已创建题库“${name}”，共 ${bank.questions.length} 道题。${warnings.length?`导入前有 ${warnings.length} 条提示，建议在题库管理中抽查。`:''}`,'ok');
   toast(`已导入题库：${name}，共 ${bank.questions.length} 题。`,'ok','导入成功');
 }
 
-function renameActiveBank(){const b=activeBank();const val=$('#bank-rename-input').value.trim();if(!val){alert('请输入新的题库名称。');return}const oldGroup=bankGroupNameV58(b);b.name=val;b.groupName=normalizeBankGroupNameV58($('#bank-group-rename-input-v58')?.value||b.groupName);b.updatedAt=now();const scope=practiceScopeV8916();if(scope.type===PRACTICE_SCOPE_GROUP_V8916&&scope.value===oldGroup&&state.banks.every(x=>x.id===b.id||bankGroupNameV58(x)!==oldGroup)){ensurePracticeScopeV8916();toast('原练习分组已无题库，已切换为当前题库。','warn')}$('#bank-rename-input').value='';const g=$('#bank-group-rename-input-v58');if(g){g.dataset.lastBankIdV58='';}saveSilent();renderAll()}
+function renameActiveBank(){
+  const b=activeBank();const val=$('#bank-rename-input').value.trim();
+  if(!val){alert('请输入新的题库名称。');return}
+  const oldGroup=bankGroupNameV58(b);
+  const groupEl=$('#bank-group-rename-input-v58');
+  const groupVal=groupEl?groupEl.value:b.groupName;
+  if(window.MisakaStateAdapter){
+    window.MisakaStateAdapter.renameBankSafely(state,b.id,val,groupVal);
+  }else{
+    b.name=val;b.groupName=normalizeBankGroupNameV58(groupVal);b.updatedAt=now();
+  }
+  const scope=practiceScopeV8916();
+  if(scope.type===PRACTICE_SCOPE_GROUP_V8916&&scope.value===oldGroup&&state.banks.every(x=>x.id===b.id||bankGroupNameV58(x)!==oldGroup)){
+    ensurePracticeScopeV8916();toast('原练习分组已无题库，已切换为当前题库。','warn');
+  }
+  $('#bank-rename-input').value='';if(groupEl){groupEl.dataset.lastBankIdV58='';}
+  saveSilent();renderAll();
+}
 function duplicateActiveBank(){duplicateBankById(activeBank().id)}
 function duplicateBankById(id){const b=state.banks.find(x=>x.id===id);if(!b)return;const copy=JSON.parse(JSON.stringify(b));copy.id=makeId('bank');copy.name=b.name+' - 副本';copy.createdAt=now();copy.updatedAt=now();copy.questions=(copy.questions||[]).map((q,i)=>({...q,id:makeId('q',i),number:i+1}));state.banks.push(copy);setPracticeBankScopeV8916(copy.id,true);saveSilent();renderAll()}
 function newEmptyBank(){const name=prompt('请输入新题库名称：','新建空题库');if(!name)return;const groupName=normalizeBankGroupNameV58(prompt('请输入一级分组名称，可留空：','')||'');const bank={id:makeId('bank'),name:name.trim()||'新建空题库',groupName,createdAt:now(),updatedAt:now(),questions:[]};state.banks.push(bank);setPracticeBankScopeV8916(bank.id,true);saveSilent();renderAll()}
@@ -5722,24 +5935,31 @@ function renderQuestionInlineRichTextV55(raw){
     last=re.lastIndex;
   }
   out+=renderInlineMathTextV56(raw.slice(last));
-  scheduleMathJaxTypesetV56();
   return out;
 }
 
-function renderInlineMathTextV56(raw){
-  const text=String(raw||'');
+function formatOfflineLatexDisplayV90(raw){
+  let text=String(raw||'');
   if(!text)return '';
-  const segments=extractFormulaSegmentsV56(text);
-  if(!segments.length)return esc(text).replace(/\n/g,'<br>');
-  let out='',last=0;
-  segments.forEach(seg=>{
-    if(seg.index<last)return;
-    out+=esc(text.slice(last,seg.index)).replace(/\n/g,'<br>');
-    out+=renderFormulaSegmentV56(seg);
-    last=seg.index+seg.raw.length;
-  });
-  out+=esc(text.slice(last)).replace(/\n/g,'<br>');
-  return out;
+  text=text.replace(/【DOCX公式OMML：([\s\S]*?)】/g,(_,inner)=>{
+    const tex=docxPlainFormulaToTexV56(inner||'');
+    return tex?`$${tex}$`:'';
+  }).replace(/【DOCX公式OMML】/g,'[公式]');
+  try{
+    if(window.MisakaCore&&typeof window.MisakaCore.load==='function'){
+      const fmt=window.MisakaCore.load('state/LatexDisplayFormatter');
+      if(fmt&&typeof fmt.formatLatexDisplay==='function'){
+        return fmt.formatLatexDisplay(text);
+      }
+    }
+  }catch(_){}
+  return text;
+}
+
+function renderInlineMathTextV56(raw){
+  const formatted=formatOfflineLatexDisplayV90(raw);
+  if(!formatted)return '';
+  return esc(formatted).replace(/\n/g,'<br>');
 }
 
 function extractFormulaSegmentsV56(text){
@@ -5810,44 +6030,12 @@ function docxPlainFormulaToTexV56(text){
 }
 
 function ensureMathJaxV56(){
-  if(typeof window==='undefined'||typeof document==='undefined')return Promise.resolve(null);
-  if(window.MathJax&&typeof window.MathJax.typesetPromise==='function')return Promise.resolve(window.MathJax);
-  if(window.__misakaMathJaxFailedV56)return Promise.resolve(null);
-  if(window.__misakaMathJaxLoadingV56)return window.__misakaMathJaxLoadingV56;
-  window.MathJax=window.MathJax||{};
-  window.MathJax.startup=window.MathJax.startup||{};
-  window.MathJax.loader=window.MathJax.loader||{load:['[tex]/ams','[tex]/noerrors','[tex]/noundefined']};
-  window.MathJax.tex=Object.assign({
-    inlineMath:[['\\(','\\)'],['$','$']],
-    displayMath:[['\\[','\\]'],['$$','$$']],
-    processEscapes:true,
-    packages:{'[+]':['ams','noerrors','noundefined']}
-  },window.MathJax.tex||{});
-  window.MathJax.options=Object.assign({skipHtmlTags:['script','noscript','style','textarea','pre','code']},window.MathJax.options||{});
-  const sources=['./libs/mathjax/tex-mml-chtml.js','https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js'];
-  const loadAt=(i)=>new Promise(resolve=>{
-    if(i>=sources.length){window.__misakaMathJaxFailedV56=true;resolve(null);return;}
-    const script=document.createElement('script');
-    script.src=sources[i];
-    script.async=true;
-    script.onload=()=>resolve(window.MathJax||null);
-    script.onerror=()=>{script.remove();loadAt(i+1).then(resolve)};
-    document.head.appendChild(script);
-  });
-  window.__misakaMathJaxLoadingV56=loadAt(0);
-  return window.__misakaMathJaxLoadingV56;
+  // 对齐鸿蒙 0.9.57：已全面改用离线 LatexDisplayFormatter，停用外部 MathJax 脚本加载（零 404 / 零外网依赖）
+  return Promise.resolve(null);
 }
 
-function scheduleMathJaxTypesetV56(scope){
-  if(typeof window==='undefined'||typeof document==='undefined')return;
-  clearTimeout(window.__misakaMathJaxTimerV56);
-  window.__misakaMathJaxTimerV56=setTimeout(()=>{
-    ensureMathJaxV56().then(mj=>{
-      if(mj&&typeof mj.typesetPromise==='function'){
-        mj.typesetPromise(scope?[scope]:[document.body]).catch(err=>warnDev&&warnDev('MathJax 渲染失败',err));
-      }
-    });
-  },80);
+function scheduleMathJaxTypesetV56(){
+  // no-op
 }
 function renderDocxTableBlockV55(block){
   const rows=parseDocxMarkdownTableBlockV55(block);
@@ -6052,6 +6240,9 @@ function answerDisplay(ans){return (ans||[]).join(isTextTypeValueList(ans)?'；'
 function isTextTypeValueList(ans){return (ans||[]).some(x=>String(x).length>1&&!/^[A-G1-9]$/.test(String(x)))}
 function same(a,b){return JSON.stringify([...a].sort())===JSON.stringify([...b].sort())}
 function sameAnswerForQuestion(q,chosen,answer){
+  if(window.MisakaStateAdapter&&q){
+    return window.MisakaStateAdapter.evaluateWebQuestion(q,chosen,answer).correct;
+  }
   if(isMultiBlankQuestionV58914(q)){
     const groups=normalizeBlankAnswersV58914(q.blankAnswers);if(!Array.isArray(chosen)||chosen.length!==groups.length)return false;
     return groups.every((accepted,index)=>{const actual=normalizeBlankTextV58914(chosen[index]);return !!actual&&accepted.some(item=>normalizeBlankTextV58914(item)===actual)});
@@ -6105,6 +6296,7 @@ function renderRecordAnswerCellV58914(detail,kind){
   return esc(kind==='user'?((detail.chosen||[]).join('')||'未答'):((detail.answer||[]).join('')));
 }
 function renderRecords(){
+  if(window.MisakaWebLists){window.MisakaWebLists.renderRecordsView();return}
   const list=$('#records-list');let rows=[...state.records];const mode=$('#record-mode-filter')?.value||'all';if(mode!=='all')rows=rows.filter(r=>r.mode===mode);const lim=$('#record-limit')?.value||'30';if(lim!=='all')rows=rows.slice(0,Number(lim));
   list.innerHTML=rows.length?rows.map(r=>{const showSource=r.scopeType==='GROUP';const detail=(r.details||[]).slice(0,8).map((d,i)=>`<tr><td>${i+1}</td><td>${esc(short(d.question,42))}${showSource&&d.sourceBankName?`<small class="record-source-v8916">来源：${esc(d.sourceBankName)}</small>`:''}</td><td>${renderRecordAnswerCellV58914(d,'user')}</td><td>${renderRecordAnswerCellV58914(d,'answer')}</td><td>${d.correct?'正确':'错误'}</td></tr>`).join('');const summary=`题数${r.total}｜已答${r.answered}｜正确${r.correct}｜错误${r.wrong}｜正确率${r.accuracy}%${r.score!=null?`｜得分${r.score}/${r.totalScore}${r.passScore!=null?`｜及格线${r.passScore}｜${r.passed?'合格':'未合格'}`:''}`:''}｜用时${r.duration}秒`;return `<div class="record-item"><b>${esc(r.name||r.mode)}｜${esc(r.bankName)}｜${fmt(r.date)}</b><p class="muted">${summary}</p>${detail?`<details><summary>查看作答明细（前8题 / 共${(r.details||[]).length}题）</summary><div class="table-wrap"><table><thead><tr><th>#</th><th>题干</th><th>你的答案</th><th>正确答案</th><th>结果</th></tr></thead><tbody>${detail}</tbody></table></div></details>`:''}</div>`}).join(''):'<p class="muted">暂无练习或考试记录。</p>';
 }
@@ -6146,7 +6338,8 @@ function ensureBankManageExportPanelV23(){
       <label class="check-line-v23"><input id="export-bank-all-v23" type="checkbox">全选</label>
       <button class="ghost" id="export-bank-invert-v23" type="button">反选</button>
       <button class="ghost" id="export-bank-current-v23" type="button">仅选当前题库</button>
-      <button class="primary" id="export-selected-banks-v23" type="button">导出选中题库 JSON</button>
+      <button class="primary" id="export-selected-banks-zip-v23" type="button">导出选中题库 ZIP</button>
+      <button class="ghost" id="export-selected-banks-v23" type="button">导出选中题库 JSON</button>
       <button class="ghost danger" id="delete-selected-banks-v32" type="button">删除选中题库</button>
       <button class="primary" id="merge-selected-banks-v23" type="button">合并选中题库为新题库</button>
     </div>
@@ -6157,6 +6350,16 @@ function ensureBankManageExportPanelV23(){
   $('#export-bank-invert-v23').onclick=()=>{const next=new Set();state.banks.forEach(b=>{if(!exportBankSelectedV23.has(b.id))next.add(b.id)});exportBankSelectedV23=next;renderBankList()};
   $('#export-bank-current-v23').onclick=()=>{exportBankSelectedV23=new Set([activeBank().id]);renderBankList()};
   $('#export-selected-banks-v23').onclick=exportSelectedBanksV23;
+  const exportSelectedZipBtn=$('#export-selected-banks-zip-v23');
+  if(exportSelectedZipBtn)exportSelectedZipBtn.onclick=async()=>{
+    const banks=selectedBanksV23();if(!banks.length){toast('请至少选择一个题库。','warn');return}
+    if(!window.MisakaStateAdapter){toast('ZIP 导出模块未加载。','warn');return}
+    try{
+      const res=await window.MisakaStateAdapter.exportSelectedBanksZip(state,banks,true);
+      setBackupPreviewV23(res.backupJsonText);
+      toast(`已导出 ${banks.length} 个题库 ZIP 备份（含 ${res.assetCount} 张图片）。`,'ok');
+    }catch(err){toast('导出 ZIP 失败：'+err.message,'danger')}
+  };
   const deleteSelectedBtnV32=$('#delete-selected-banks-v32');if(deleteSelectedBtnV32)deleteSelectedBtnV32.onclick=deleteSelectedBanksV32;
   const mergeSelectedBtnV23=$('#merge-selected-banks-v23');if(mergeSelectedBtnV23)mergeSelectedBtnV23.onclick=mergeSelectedBanksV23;
   renderBankToolbarV28();
@@ -6181,8 +6384,18 @@ function ensureSettingsBackupPanelV23(){
   $('#settings-copy-all-backup-v23').onclick=copyAllBackupJsonV23;
   $('#settings-import-backup-v23').onclick=()=>{backupImportModeV23=$('#settings-backup-mode-v23')?.value||'overwrite';$('#backup-json-file-v23').click()};
   const oldAll=$('#export-all-btn');if(oldAll)oldAll.onclick=exportAllBackupV23;
+  const allZipBtn=$('#export-all-zip-btn');
+  if(allZipBtn)allZipBtn.onclick=async()=>{
+    if(!window.MisakaStateAdapter){toast('ZIP 导出模块未加载。','warn');return}
+    try{
+      const res=await window.MisakaStateAdapter.exportFullBackupZip(state,true);
+      setBackupPreviewV23(res.backupJsonText);
+      toast(`已导出 v3 完整 ZIP 备份（${(state.banks||[]).length} 个题库，${res.assetCount} 张图片）。`,'ok');
+    }catch(err){toast('导出 ZIP 失败：'+err.message,'danger')}
+  };
 }
 function ensureSettingsAIPanel(){
+  if(window.MisakaWebAI){window.MisakaWebAI.renderSettingsAiPanel();return}
   if($('#settings-ai-panel'))return;
   const settingsCard=$('#settings .card');if(!settingsCard)return;
   const cfg=getAiConfig();
@@ -6235,6 +6448,7 @@ function renderExportBankSummaryV23(){
   const all=$('#export-bank-all-v23');if(all){all.checked=state.banks.length>0&&selected.length===state.banks.length;all.indeterminate=selected.length>0&&selected.length<state.banks.length}
   if(summary){summary.textContent=selected.length?`已选择 ${selected.length} 个题库，共 ${qCount} 道题。`:'请至少选择一个题库。';summary.className='notice '+(selected.length?'ok':'warn')}
   const btn=$('#export-selected-banks-v23');if(btn)btn.disabled=!selected.length;
+  const zipBtn=$('#export-selected-banks-zip-v23');if(zipBtn)zipBtn.disabled=!selected.length;
   const del=$('#delete-selected-banks-v32');if(del)del.disabled=!selected.length;
   const merge=$('#merge-selected-banks-v23');if(merge)merge.disabled=selected.length<2;
 }
@@ -6247,11 +6461,18 @@ function deleteBanksV32(ids){
   const preview=targets.slice(0,4).map(b=>'“'+b.name+'”').join('、')+(targets.length>4?' 等':'');
   if(!confirm(`确定删除 ${targets.length} 个题库：${preview}？删除后不会影响已导出的备份，但本机数据不可恢复。`))return;
   const delIds=new Set(targets.map(b=>b.id));
-  state.banks=state.banks.filter(b=>!delIds.has(b.id));
-  delIds.forEach(id=>{delete state.wrongBook[id];if(state.favorites)delete state.favorites[id];if(state.crossPlatformMeta&&state.crossPlatformMeta.favoriteQuestions)delete state.crossPlatformMeta.favoriteQuestions[id];exportBankSelectedV23.delete(id)});
-  if(!state.banks.length){state.activeBankId='';state.settings={...(state.settings||{}),suppressDefaultBank:true};}
-  else if(!state.banks.some(b=>b.id===state.activeBankId))state.activeBankId=state.banks[0]?.id||'';
-  const beforeScope=normalizePracticeScopeV8916(state.settings&&state.settings.practiceScope);ensurePracticeScopeV8916();const afterScope=practiceScopeV8916();
+  const beforeScope=normalizePracticeScopeV8916(state.settings&&state.settings.practiceScope);
+  if(window.MisakaStateAdapter){
+    window.MisakaStateAdapter.cascadeDeleteBanks(state,delIds);
+    delIds.forEach(id=>exportBankSelectedV23.delete(id));
+  }else{
+    state.banks=state.banks.filter(b=>!delIds.has(b.id));
+    delIds.forEach(id=>{delete state.wrongBook[id];if(state.favorites)delete state.favorites[id];if(state.crossPlatformMeta&&state.crossPlatformMeta.favoriteQuestions)delete state.crossPlatformMeta.favoriteQuestions[id];exportBankSelectedV23.delete(id)});
+    if(!state.banks.length){state.activeBankId='';state.settings={...(state.settings||{}),suppressDefaultBank:true};}
+    else if(!state.banks.some(b=>b.id===state.activeBankId))state.activeBankId=state.banks[0]?.id||'';
+  }
+  if(window.MisakaWebAI)window.MisakaWebAI.clearCachesForBanks(delIds);
+  ensurePracticeScopeV8916();const afterScope=practiceScopeV8916();
   saveSilent();renderAll();toast(beforeScope.type===PRACTICE_SCOPE_GROUP_V8916&&afterScope.type===PRACTICE_SCOPE_BANK_V8916?`已删除 ${targets.length} 个题库。原练习分组已无题库，已切换为当前题库。`:`已删除 ${targets.length} 个题库。`,beforeScope.type===PRACTICE_SCOPE_GROUP_V8916&&afterScope.type===PRACTICE_SCOPE_BANK_V8916?'warn':'ok');
 }
 function cleanFileNameV23(s){return String(s||'').replace(/[\\/:*?"<>|]/g,'_').replace(/\s+/g,'_').slice(0,80)||'bank'}
@@ -6346,7 +6567,126 @@ function syncHomeVersionPromptV586(){
     });
   }catch(e){}
 }
-function init(){upgradeState();ensureDefaultBank();ensureBankGroupUiV58();bindNav();bindEvents();bindMultiBlankEditorV58914();bindV25ToV28Events();ensureV25ToV28Panels();setupSidebarCollapse();renderBankSelect();renderAll();setupEnhancedDataToolsV23();updateShellLayoutByView();syncHomeVersionPromptV586();setTimeout(syncHomeVersionPromptV586,80);setTimeout(syncHomeVersionPromptV586,300);}
+async function handleImportDropV2(payload){
+  if(!payload)return;
+  if(payload.mode==='single'&&payload.file){
+    await readImportFile({target:{files:[payload.file]}});
+    if(!isTableImportFileV49(payload.file)&&!isUnsupportedSpreadsheetFileV49(payload.file)){
+      parseImport();
+    }
+    return;
+  }
+  if(payload.mode==='dual'&&payload.questionFile&&payload.answerFile){
+    await readDualFile({target:{files:[payload.questionFile]}},'question');
+    await readDualFile({target:{files:[payload.answerFile]}},'answer');
+    parseDualImport();
+  }
+}
+function initWebSessionP3(){
+  if(!window.MisakaWebSession)return;
+  window.MisakaWebSession.attach({
+    getState:()=>state,
+    activeBank,
+    saveSilent,
+    renderAll,
+    renderStats,
+    showNotice,
+    toast,
+    label,
+    esc,
+    scoreOf,
+    isFavorite:isFavoriteV27,
+    toggleFavorite:toggleFavoriteV27,
+    enterPracticeFocus,
+    exitPracticeFocus,
+    exitExamFocus,
+    autoCollapseSidebar:autoCollapseSidebarForFocusV47,
+    updateShellLayout:updateShellLayoutByView,
+    switchView:switchViewV45,
+    renderQuestionBody:renderQuestionBodyV83,
+    renderQuestionContent,
+    displayOptionText:displayOptionTextV589,
+    isMultiBlankQuestion:isMultiBlankQuestionV58914,
+    renderMultiBlankComparison:renderMultiBlankComparisonV58914,
+    hasAnswerValue:hasAnswerValueV58914,
+    isTextType,
+    isAiConfigured,
+    aiAnalyzeSingleQuestion,
+    buildPracticeSelection:(scopeOverrideV8916)=>{
+      const overrideType=String(scopeOverrideV8916&&scopeOverrideV8916.type||'').toLowerCase();
+      const override=[PRACTICE_SCOPE_BANK_V8916,PRACTICE_SCOPE_GROUP_V8916].includes(overrideType)?normalizePracticeScopeV8916(scopeOverrideV8916):null;
+      const limit=$('#practice-limit')?.value||'custom';const customCount=readCustomCountV60('#practice-custom-count',20);syncLimitControlV60('practice');
+      const scope=override||practiceScopeV8916();const source=$('#practice-source')?.value||'all';const type=$('#practice-type')?.value||'all';const order=$('#practice-order')?.value||'sequence';
+      const sel=buildPracticeSelectionV58916(scope,source,type,order,limit,customCount);
+      return {...sel,scopeType:scope.type===PRACTICE_SCOPE_GROUP_V8916?'GROUP':'BANK',scopeName:practiceScopeLabelV8916(scope),scopeValue:scope.value,order,baseItemKeys:(sel.baseItems||[]).map(practiceItemKeyV8916)};
+    }
+  });
+}
+function initWebListsP4(){
+  if(!window.MisakaWebLists)return;
+  window.MisakaWebLists.attach({
+    getState:()=>state,
+    activeBank,
+    saveSilent,
+    renderAll,
+    renderStats,
+    toast,
+    label,
+    esc,
+    fmt,
+    isFavorite:isFavoriteV27,
+    toggleFavorite:toggleFavoriteV27,
+    setPracticeBankScope:setPracticeBankScopeV8916,
+    renderQuestionContent,
+    isMultiBlankQuestion:isMultiBlankQuestionV58914,
+    renderMultiBlankComparison:renderMultiBlankComparisonV58914
+  });
+}
+function initWebAiP5(){
+  if(!window.MisakaWebAI)return;
+  window.MisakaWebAI.attach({
+    getState:()=>state,
+    saveSilent,
+    renderAll,
+    toast,
+    esc,
+    validateQuestion,
+    parseOptionsText,
+    triggerSingleImportParse:parseImport
+  });
+}
+function initWebThemeP6(){
+  if(!window.MisakaWebTheme)return;
+  window.MisakaWebTheme.attach({
+    getState:()=>state,
+    saveSilent,
+    toast,
+    esc,
+    getVersion:()=>APP_VERSION
+  });
+}
+function initWebCloudP6(){
+  if(!window.MisakaWebCloud)return;
+  window.MisakaWebCloud.attach({
+    getState:()=>state,
+    saveSilent,
+    renderAll,
+    toast,
+    esc
+  });
+}
+function initWebDataToolsP10(){
+  if(!window.MisakaWebDataTools)return;
+  window.MisakaWebDataTools.attach({
+    getState:()=>state,
+    saveSilent,
+    renderAll,
+    toast,
+    esc,
+    getVersion:()=>APP_VERSION
+  });
+}
+function init(){upgradeState();ensureDefaultBank();ensureBankGroupUiV58();bindNav();bindEvents();bindMultiBlankEditorV58914();if(window.MisakaWebImporter&&typeof window.MisakaWebImporter.bindImportDragAndDrop==='function'){window.MisakaWebImporter.bindImportDragAndDrop(handleImportDropV2);}bindV25ToV28Events();ensureV25ToV28Panels();setupSidebarCollapse();initWebSessionP3();initWebListsP4();initWebAiP5();initWebThemeP6();initWebCloudP6();initWebDataToolsP10();renderBankSelect();renderAll();setupEnhancedDataToolsV23();updateShellLayoutByView();syncHomeVersionPromptV586();setTimeout(syncHomeVersionPromptV586,80);setTimeout(syncHomeVersionPromptV586,300);}
 function defaultBank(){
   const qb=window.questionBank||{meta:{title:'内置题库（按需加载）'},questions:[]};
   const qs=Array.isArray(qb.questions)?qb.questions:[];
@@ -6376,9 +6716,15 @@ function upgradeState(){
   }
   for(const bid of Object.keys(state.favorites)){state.favorites[bid]=Array.isArray(state.favorites[bid])?[...new Set(state.favorites[bid].filter(Boolean))]:[];}
   ensurePracticeScopeV8916();
+  if(window.MisakaStateAdapter){
+    window.MisakaStateAdapter.ensureExtendedState(state);
+    if(window.MisakaStateAdapter.runLegacyJudgeRepairOnce(state)){
+      try{saveSilent()}catch(_){}
+    }
+  }
 }
 function serializeState(){return JSON.stringify({...state,schemaVersion:CURRENT_SCHEMA_VERSION,favorites:state.favorites||{}})}
-function renderAll(){ensureBankGroupUiV58();ensurePracticeScopeV8916();renderStats();renderBankSelect();renderMergeSelect();renderBankList();renderBankPreview();renderWrongBook();renderFavoritesPageV596();renderRecords();renderBankInputs();renderBuiltInPanelV252();renderPracticeScopeUiV8916();if(typeof renderExportBankSelectorV23==='function')renderExportBankSelectorV23();renderImportTargetBankOptionsV59();syncImportAppendUiV59();syncHomeVersionPromptV586();syncPracticeStartUiV58916(true);}
+function renderAll(){ensureBankGroupUiV58();ensurePracticeScopeV8916();renderStats();renderBankSelect();renderMergeSelect();renderBankList();renderBankPreview();renderWrongBook();renderFavoritesPageV596();renderRecords();renderBankInputs();renderBuiltInPanelV252();renderPracticeScopeUiV8916();if(typeof renderExportBankSelectorV23==='function')renderExportBankSelectorV23();renderImportTargetBankOptionsV59();syncImportAppendUiV59();syncHomeVersionPromptV586();syncPracticeStartUiV58916(true);if(window.MisakaWebSession)window.MisakaWebSession.onRenderAll();if(window.MisakaWebLists)window.MisakaWebLists.onRenderAll();if(window.MisakaWebAI)window.MisakaWebAI.onRenderAll();if(window.MisakaWebTheme)window.MisakaWebTheme.onRenderAll();if(window.MisakaWebCloud)window.MisakaWebCloud.onRenderAll();if(window.MisakaWebDataTools)window.MisakaWebDataTools.onRenderAll();}
 function bindV25ToV28Events(){
   ['#load-built-in-bank-btn','#load-built-in-bank-btn-banks'].forEach(sel=>{const btn=$(sel);if(btn)btn.onclick=()=>loadBuiltInBankV252();});
 }
@@ -6494,6 +6840,7 @@ function practiceBaseItemsV58916(source,type,scopeOverride){
   if(source==='wrong'){const byBank=new Map(banks.map(b=>[b.id,new Set(getWrongEntries(b.id).filter(e=>e.status!=='已掌握').map(e=>e.id))]));items=items.filter(item=>byBank.get(item.bankId)?.has(item.question.id))}
   if(source==='favorite'){const byBank=new Map(banks.map(b=>[b.id,new Set(getFavoriteIdsV27(b.id))]));items=items.filter(item=>byBank.get(item.bankId)?.has(item.question.id))}
   if(type&&type!=='all'){const t=type==='multi'?'multiple':type;items=items.filter(item=>item.question.type===t)}
+  if(window.MisakaWebSession)items=window.MisakaWebSession.filterPracticeItemsForSlashed(state,items);
   return items;
 }
 function resolvePracticeProgressV58916(scope,source,type,baseItems){
@@ -6560,6 +6907,7 @@ function updatePracticeProgressV58916(){
 /* MISAKA_WEB_V58_9_16_PRACTICE_PROGRESS_END */
 
 function startPractice(scopeOverrideV8916){
+  if(window.MisakaWebSession){window.MisakaWebSession.startPractice(scopeOverrideV8916);return}
   const overrideType=String(scopeOverrideV8916&&scopeOverrideV8916.type||'').toLowerCase();const override=[PRACTICE_SCOPE_BANK_V8916,PRACTICE_SCOPE_GROUP_V8916].includes(overrideType)?normalizePracticeScopeV8916(scopeOverrideV8916):null;
   const limit=$('#practice-limit')?.value||'custom';const customCount=readCustomCountV60('#practice-custom-count',20);syncLimitControlV60('practice');
   const scope=override||practiceScopeV8916();const source=$('#practice-source')?.value||'all';const type=$('#practice-type')?.value||'all';const order=$('#practice-order')?.value||'sequence';const selection=buildPracticeSelectionV58916(scope,source,type,order,limit,customCount);
@@ -6609,6 +6957,7 @@ function favoriteRowsV596(){const ids=new Set(getFavoriteIdsV27());const map=new
 function clearCurrentFavoritesV596(){const count=getFavoriteIdsV27().length;if(!count){toast('当前题库暂无收藏题。','warn');return}if(confirm(`确定清空当前题库的 ${count} 道收藏题？`)){setFavoriteIdsV27([]);saveSilent();renderAll();toast('已清空当前题库收藏。','ok')}}
 function renderFavoritePanelV27(){renderFavoritesPageV596();}
 function renderFavoritesPageV596(){
+  if(window.MisakaWebLists){window.MisakaWebLists.renderFavoritesView();return}
   const box=$('#favorites-list-v596');if(!box)return;
   const rows=favoriteRowsV596();
   const countEl=$('#favorites-count-v596');if(countEl)countEl.textContent=`${rows.length} 道`;
@@ -6620,11 +6969,13 @@ function renderFavoritesPageV596(){
 }
 function startSingleFavoritePracticeV596(id){
   const q=activeBank().questions.find(x=>x.id===id);if(!q){toast('未找到这道收藏题。','warn');return}
+  if(window.MisakaWebSession){window.MisakaWebSession.startSingleQuestionPractice(activeBank(),q);return}
   $$('.nav').forEach(b=>b.classList.remove('active'));document.querySelector('[data-view="practice"]').classList.add('active');$$('.view').forEach(v=>v.classList.remove('active'));$('#practice').classList.add('active');$('#page-title').textContent='刷题练习';
   practice={items:practiceSessionItemsForBanksV8916([{...activeBank(),questions:[q]}]),idx:0,answered:0,correct:0,wrong:0,start:Date.now(),details:[],answerState:{},scopeType:'BANK',scopeName:activeBank().name,scopeValue:activeBank().id};
   enterPracticeFocus();showNotice('练习开始','本轮共 1 道收藏题。','ok');updateShellLayoutByView('practice');renderPracticeQuestion();
 }
 function renderWrongBook(){
+  if(window.MisakaWebLists){window.MisakaWebLists.renderWrongBookView();return}
   const bid=activeBank().id;let entries=getWrongEntries(bid);const filter=$('#wrong-status-filter')?.value||'active';if(filter==='active')entries=entries.filter(e=>e.status!=='已掌握');else if(filter!=='all')entries=entries.filter(e=>e.status===filter);const sort=$('#wrong-sort-mode')?.value||'lastWrong';if(sort==='wrongCount')entries.sort((a,b)=>b.wrongCount-a.wrongCount);else if(sort==='status')entries.sort((a,b)=>String(a.status).localeCompare(String(b.status),'zh-CN'));else entries.sort((a,b)=>String(b.lastWrongAt||'').localeCompare(String(a.lastWrongAt||'')));const map=new Map(activeBank().questions.map(q=>[q.id,q]));const rows=entries.map(e=>({e,q:map.get(e.id)})).filter(x=>x.q);$('#wrongbook-list').innerHTML=rows.length?rows.map(({e,q})=>`<div class="wrong-item"><div class="section-head"><div><b>${label(q.type)}｜${esc(short(q.question,80))}</b><p class="muted">答案：${esc(q.answer.join(''))}｜状态：${esc(e.status)}｜错误 ${e.wrongCount} 次｜做对 ${e.rightCount} 次${e.lastWrongAt?'｜最近错：'+fmt(e.lastWrongAt):''}${q.analysis?'｜解析：'+esc(short(q.analysis,80)):''}</p></div><div class="row-actions"><button class="ghost mini-btn" data-toggle-master-wrong="${esc(q.id)}">${e.status==='已掌握'?'取消掌握':'标记已掌握'}</button><button class="ghost mini-btn" data-fav-wrong="${esc(q.id)}">${isFavoriteV27(q.id)?'取消收藏':'收藏'}</button><button class="ghost danger mini-btn" data-remove-wrong="${esc(q.id)}">移出</button></div></div></div>`).join(''):'<p class="muted">当前条件下暂无错题。</p>';$$('[data-remove-wrong]').forEach(b=>b.onclick=()=>{if(confirm('确定将这道题移出错题本？')){removeWrong(b.dataset.removeWrong);saveSilent();renderAll()}});$$('[data-toggle-master-wrong]').forEach(b=>b.onclick=()=>{const arr=getWrongEntries();const e=arr.find(x=>x.id===b.dataset.toggleMasterWrong);if(e){if(e.status==='已掌握'){e.status='复习中';e.rightCount=Math.min(e.rightCount||0,1)}else{e.status='已掌握';e.lastCorrectAt=now();e.rightCount=Math.max(e.rightCount||0,2)}setWrongEntries(arr);saveSilent();renderAll()}});$$('[data-fav-wrong]').forEach(b=>b.onclick=()=>{toggleFavoriteV27(b.dataset.favWrong);renderAll()});
 }
 function buildBackupPayloadV23(banks,exportType='selected_banks',includeAll=false){
@@ -6817,6 +7168,24 @@ function importBackupJsonFileV23(e){
   const file=e.target.files&&e.target.files[0];if(!file)return;
   (async()=>{
     try{
+      if(window.MisakaStateAdapter){
+        const mode=backupImportModeV23||'merge';
+        if(mode==='overwrite'&&!confirm('覆盖恢复会清空当前本地数据并导入所选备份文件，确定继续？'))return;
+        const previousStateJson=JSON.stringify(state);
+        try{
+          const buf=await file.arrayBuffer();
+          const res=await window.MisakaStateAdapter.importBackupBytes(state,buf,file.name,mode,Date.now());
+          setBackupPreviewV23(res.jsonText);
+          upgradeState();ensureDefaultBank();
+          saveSilent();
+          renderAll();setupEnhancedDataToolsV23();
+          toast(res.message||`导入完成：${res.banksCount} 个题库，${res.questionsCount} 道题。`,'ok');
+          return;
+        }catch(adapterErr){
+          const previous=JSON.parse(previousStateJson);Object.keys(state).forEach(k=>delete state[k]);Object.assign(state,previous);upgradeState();
+          throw adapterErr;
+        }
+      }
       const loaded=await readBackupFileV24(file);const text=loaded.text;
       setBackupPreviewV23(text);
       const data=JSON.parse(text);applyBackupAssetsV24(data,loaded.assets||{});const unresolvedImageCount=countUnresolvedBackupImagesV24(data);const normalized=normalizeBackupPayloadV23(data,file.name);
@@ -6897,6 +7266,7 @@ function exitExamFocus(){
   if(setup)setup.style.display='';
 }
 function startExam(){
+  if(window.MisakaWebSession){window.MisakaWebSession.startExam();return}
   let count=Number($('#exam-count').value)||50;
   exam={name:($('#exam-name').value||'模拟考试').trim(),passScore:Number($('#exam-pass-score').value)||0,items:filteredQuestions('all',$('#exam-type').value,$('#exam-order').value,count),answers:{},start:Date.now(),deadline:0,timer:null,submitted:false};
   if(!exam.items.length){$('#exam-card').innerHTML='<div class="empty">当前条件下没有题目。</div>';return}
@@ -6984,6 +7354,7 @@ function bindFocusRailToggleV34(){
   setTimeout(syncFocusRailTopV35,80);
 }
 function submitExam(auto){
+  if(window.MisakaWebSession){window.MisakaWebSession.submitExam(auto);return}
   if(exam.submitted)return;
   collectExamTextAnswers();exam.submitted=true;clearInterval(exam.timer);let got=0,total=0,correct=0;const details=[];const byType={};
   exam.items.forEach(q=>{const sc=scoreOf(q);total+=sc;const ans=exam.answers[q.id]||[];const ok=sameAnswerForQuestion(q,ans,q.answer);if(ok){got+=sc;correct++} addWrongOnExam(q.id,!ok);details.push(makeAnswerDetail(q,ans,ok,sc,sc));const k=q.type||'single';byType[k]=byType[k]||{total:0,correct:0,score:0,fullScore:0};byType[k].total++;if(ok)byType[k].correct++;byType[k].score+=ok?sc:0;byType[k].fullScore+=sc;});
@@ -7000,7 +7371,7 @@ function renderExamResult(rec){
 }
 /* MISAKA_WEB_V28_2_LAYOUT_AND_IMMERSIVE_FIX_END */
 
-function resetData(){if(confirm('确定清除全部本地数据？默认题库也会重新初始化。')){clearStoredState();location.reload()}}
+async function resetData(){if(confirm('确定清除全部本地数据？默认题库也会重新初始化。')){if(window.MisakaWebDataTools&&typeof window.MisakaWebDataTools.clearDiagnosticsLog==='function'){try{await window.MisakaWebDataTools.clearDiagnosticsLog();}catch(_){}}await clearStoredState();location.reload()}}
 
 /* MISAKA_WEB_V45_BANK_EDITOR_AND_FOCUS_NAV_START */
 function switchViewV45(viewId){
@@ -7012,6 +7383,7 @@ function switchViewV45(viewId){
   const title=$('#page-title');
   if(title&&nav)title.textContent=nav.textContent;
   updateShellLayoutByView(viewId);
+  if(window.MisakaWebLists)window.MisakaWebLists.onViewChange(viewId);
   resetViewScrollV282();
 }
 function ensureBankEditPanelV45(){
@@ -7048,7 +7420,7 @@ function editBankByIdV45(id){
   const bank=state.banks.find(b=>b.id===id);
   if(!bank){toast('没有找到该题库。','warn');return}
   bankEditSessionV45={bankId:id,name:bank.name||'题库',startedAt:now()};
-  importCache=(bank.questions||[]).map((q,i)=>normalizeQuestion(JSON.parse(JSON.stringify({...q,number:i+1})),i));
+  importCache=(bank.questions||[]).map((q,i)=>{const copy=JSON.parse(JSON.stringify(q));const num=String(copy.number??'').trim();copy.number=num||String(i+1);return normalizeQuestion(copy,i);});
   importSelected.clear();
   importWarnings=[];
   importReport='从题库管理进入二次编辑：可逐题查看题型、答案、状态提示，并修改后保存回原题库。';
@@ -7076,7 +7448,7 @@ function saveBankEditSessionV45(){
   bank.name=name;
   bank.groupName=groupName;
   bank.updatedAt=now();
-  bank.questions=importCache.map((q,i)=>cleanImportedQuestion({...q,id:q.id||makeId('q',i),number:i+1}));
+  bank.questions=importCache.map((q,i)=>{const num=String(q.number??'').trim();return cleanImportedQuestion({...q,id:q.id||makeId('q',i),number:num||String(i+1)});});
   const scopeBefore=practiceScopeV8916();
   if(scopeBefore.type===PRACTICE_SCOPE_GROUP_V8916&&scopeBefore.value===oldGroupName&&state.banks.every(x=>x.id===bank.id||bankGroupNameV58(x)!==oldGroupName)){
     ensurePracticeScopeV8916();
@@ -7107,7 +7479,14 @@ function cancelBankEditSessionV45(){
 /* MISAKA_WEB_V45_BANK_EDITOR_AND_FOCUS_NAV_END */
 
 // Initialize only after every top-level lexical binding has been created.
-init();
+if(window.MisakaWebDataTools&&typeof window.MisakaWebDataTools.initDiagnostics==='function'){
+  window.MisakaWebDataTools.initDiagnostics(APP_VERSION);
+}
+if(window.MisakaWebStorage){
+  window.MisakaWebStorage.boot(state,()=>{init();});
+}else{
+  init();
+}
 
 })();
 

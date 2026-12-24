@@ -1,6 +1,129 @@
 # 当前任务计划（plan.md）
 
-> 更新：2026-12-14。本文件记录**当前活跃任务**；里程碑级计划见 `docs/harmony/实施方案/`，历史进度见 `docs/harmony/移植进度.md` 与 `CHANGELOG.md`，跨会话事实与决策见 `memory.md`。
+> 更新：2026-12-24。本文件记录当前任务。安卓和鸿蒙的阶段计划分别见 `docs/native/实施方案/` 和 `docs/harmony/实施方案/`。跨会话事实与决策见 `memory.md`。
+
+## 已完成：Web 端完整追平鸿蒙 `v0.9.62-harmony`（统一升至 `v0.9.0-web`，2026-12-24）
+
+用户已确认：不拆中间小版本、统一升至 `v0.9.0-web`；维持不移植 `HandbookImport.ts`；全面采用鸿蒙离线 `LatexDisplayFormatter` 并停用遗留 MathJax 外部加载。未修改 `apps/harmony/`、`apps/android/`、`apps/sync/`。
+
+- [x] **Phase 7（核心重提取 + 5 场暂存 + 云同步 V4 协议对齐，对应 `0.9.56`）**：`node tools/build-web-core.mjs` 更新 `harmony-core.js` 至 58 模块（全部加载通过）；`web-practice-exam-p3.js` 接入 `PracticeRetention`（`MAX_SAVED_PRACTICES = 5`、`hasSubmittedAnswer`、`lastActiveAt`、`isCurrent`、移除开新练习阻塞弹窗、首页 `X/5` 内联暂存卡片与损坏提示）；`web-cloud-sync-p6.js` 升级鸿蒙原生练习快照 Schema（`version: 1`/`index`/`mode`/`drafts`/`lastActiveAt`/`isCurrent`/`practiceEdit`）、`Journal` 独立清理批次字段与 `protectActive` 练习页前台现场保护；新增 `test/web-regression/phase7-retention-and-cloud-v4.mjs` 通过。
+- [x] **Phase 8（逐题练习提交后修改答案，对应 `0.9.61`）**：`web-practice-exam-p3.js` 实现逐题非背题改答（`practiceEdit` 提交前错题快照、草稿持久化、取消还原、单选/判断自动重交、多选/填空/简答确认重交、按原快照重放错题本不双计、旧题与外部改动拦截提示）；`web-cloud-sync-p6.js` 透传 `practiceEdit` 触发 `CloudCodec.track` `answerReplaced` 冲突保护；新增 `test/web-regression/phase8-practice-answer-edit.mjs` 通过。
+- [x] **Phase 9（离线 LaTeX/Markdown + 跨页 AI 缓存共享 + 笔记本 AI 面板，对应 `0.9.57`–`0.9.59`）**：全量只读展示位接入 `LatexDisplayFormatter` 并停用遗留 MathJax 404 外部加载器；`web-ai-suite-p5.js` 升级扩展 Markdown 8 种块与行内修饰渲染、`loadWithFallback` 乱序重映射、问 AI 题目级合并与顺序差异提示、O(1) `summary()` 错题本/收藏夹「AI 记录」共享弹层与笔记本详情页共用交互式 AI 面板（含多监听同步与开关只读降级）；新增 `test/web-regression/phase9-latex-markdown-ai-sharing.mjs` 通过。
+- [x] **Phase 10（存储空间管理 + 本机诊断日志，对应 `0.9.60` & `0.9.62`）**：扩展 `web-storage.js` IndexedDB 盘点/无主资产删除/`LogDisk` 槽位；新增 `apps/web/js/web-storage-diagnostics-p10.js` 接入 `StorageUsage` 与 `Diagnostics`（纯数值枚举隐私安全日志、存档/练习/云同步/AI 公共入口埋点、设置页存储空间三分类明细清理与诊断日志查看/上下文展开/导出 `.txt`/清空）；新增 `test/web-regression/phase10-storage-and-diagnostics.mjs` 通过。
+- [x] **收尾与验收**：统一升版 `v0.9.0-web`（`app.js` / `index.html` / `CHANGELOG.md` / `plan.md` / `memory.md`）；全部 11 份 Web JS `node --check` 通过；Phase 1–10 全部 10 套 Node 回归通过（`SKIP_HARMONY_GIT_CLEAN=1` 绕过仓库既有未提交的鸿蒙 `0.9.56`–`0.9.62` 改动）；Playwright 无头 Edge + 本地静态服务 + 本地模拟 SSE 服务实测 7 项端到端场景全通（`0 pageerror`、`0 404`）；`git diff --check` 通过。
+- [ ] 未执行项：真实在线 AI 接口（DeepSeek/Gemini）与真实线上云同步 V4 服务器双端实测未执行（由本地模拟 SSE / 内存 V4 联调覆盖）；`apps/sync/` `go test` 因本机未安装 Go 工具链仍未执行；移动端真机浏览器触控实测未执行。
+
+## 方案待审阅：原生安卓版全面追平鸿蒙版
+
+- 本次由鸿蒙向安卓移植。原生安卓已有行为和解析回归继续保留，新增能力按鸿蒙现状对照。只编写方案，不开发或发布。
+- 按依赖编写总索引、功能对照表和 M0 至 M8 独立方案。首次同步保留同名异号题库，确认前提示。各阶段单独验收，不要求单独发布。
+- [总索引](docs/native/实施方案/README.md) 和 [功能对照表](docs/native/实施方案/功能对照表.md) 已整理。共 11 份 Markdown。已检查 10 个索引链接、29 项功能、12 组验收编号和文中引用的 94 个源码及测试文件名。未改应用代码，未运行构建、回归、设备或在线服务测试。
+
+## 已完成：鸿蒙本机诊断日志（`0.9.62-harmony` / 72，2026-12-16）
+
+用户已确认：默认记录关键步骤和错误。日志留在本机，需要时手动导出。覆盖常见问题，先做存档和练习进度。范围限鸿蒙客户端，不改同步协议、服务端或其他端。
+
+**排查目标**：例如用户说“昨晚改完答案，今天打开又变回去了”。按发生时间找到那次操作，能看出改答是否提交、哪次保存包含它、写盘是否成功、同步是否替换或暂缓应用、重启时恢复了什么。缺少记录时明确显示证据不足。日志不参与判题、存档修复或数据恢复。
+
+### 1. 先建独立的本机日志
+
+- [x] 在 `entryability/EntryAbility.ets` 调用仓库初始化前启动日志。记录版本、启动、首页加载结果、前后台切换。每次启动生成随机短编号。每条记录带时间和时区、递增序号、模块、操作编号、阶段、结果、耗时和固定错误码。异步任务传递各自的编号，避免并发串线。
+- [x] 在 `state/` 用纯 TS 定义允许的事件和字段，ArkTS 负责文件读写。业务侧只传枚举、有范围的数值和固定格式的摘要。未知错误用固定分类兜底。禁写原始异常、堆栈、账号、设备标识、凭证、地址、文件名、路径、题库和题目 ID、题目内容、答案、笔记、AI 对话及请求响应正文。现有 HiLog 也检查原样输出异常的地方。
+- [x] 在 `filesDir/misaka/diagnostics/` 按行追加 UTF-8 JSON。最多两份，每份 512 KiB。写前按实际字节轮换，先到上限先淘汰。启动及导出时剔除超过 7 天的记录。按行容错，跳过损坏行并统计。与存档分开，不进 ZIP、私人云或系统备份。按 `backup_config.json` 已有两种目录写法补排除项。
+- [x] 单队列异步批量写。满 32 条或 1 秒写一次，错误和退后台时尽快写。队列最多 256 条，优先合并重复事件和丢弃普通记录，恢复后报告丢弃数。写失败限频重试，不能递归报错、弹窗或阻塞业务。不要每次切题、倒计时、输入或 AI 流式分片都写文件。强杀可能丢最后一批，不能凭缺失的结束事件断定闪退。
+
+### 2. 按排查价值接入
+
+- [x] **存档读写**。在 `FileStore.ets` 能判断原因的位置区分首次无文件、读失败、空文件和解析失败。写入区分序列化、建目录、打开、写入不足和替换失败。沿用原返回值和异常处理。由 `QuizRepository.ets` 关联业务原因，只在最终替换成功后记保存成功。区分本地提交、云端合并落盘和合并前备份。
+- [x] **练习进度**。在 `PracticeSessionCore.ts`、`QuizRepository.ets` 和 `PracticeRetention.ts` 的调用处记录开始、改答草稿、取消、提交、暂存、淘汰原因、结算和恢复结果。只记题目位置、提交数、草稿标记和修订标识的短摘要。`revision` 含随机串，摘要只用于跨启动核对是否为同一修订，不能排序。给待保存修改单独编号，250 ms 合并保存时记录覆盖的编号范围，失败后保留待写范围。不向存档新增诊断字段。
+- [x] **云同步**。在 `CloudSync.ets`、`CloudQueue.ts` 和 `CloudTransport.ets` 串联手动或自动触发、待发数、推送、回执、拉取和应用。区分断网重试、登录失效、409 重算、待用户处理的冲突、保护答题现场和本机落盘失败。分别记录本机保存和服务端确认。
+- [x] **其他常见故障**。考试记录交卷和结果保存。普通导入、分享导入和备份恢复记录格式、数量、失败阶段与耗时。导出区分取消和写入失败。AI 在 `MisakaAiClient.ets` 的公共请求处记录操作类别、HTTP 状态、超时、流中断和解析结果。每项操作只记一次最终结果。
+
+### 3. 用户查看和导出
+
+- [x] 在「我的 → 数据管理」增加「诊断日志」。默认按时间倒序显示最近异常，点开能看同次操作前后的步骤。可切换到全部记录。显示本机占用，提供「导出日志」和「清空日志」。不自动上传。
+- [x] 复用 `DataManagerPage.ets` 的系统保存选择器。导出前等待已排队记录，按时间顺序生成可直接阅读的 UTF-8 文本。包含版本、时间范围、异常摘要、丢弃数和事件明细。导出前再校验字段。取消或失败保留原日志。清空时串行处理待写队列和旧文件，避免旧记录回写。「清除本地全部数据」同步清理日志，已导出副本由用户管理。
+
+### 4. 验收与交付
+
+- [x] 新增 `test/harmony-parser-regression/diagnostics.mjs`。用模拟时钟和文件错误验证并发编号、合并保存、失败重试、轮换、过期、损坏尾行和清空期间写入。用虚构敏感内容检查日志和导出文本。验证日志不可写时答题、存档、同步仍正常。
+- [x] 复现三条路径：改答后保存失败再重试、保存成功后遇到同步冲突、重启时存档解析失败。只看导出文件就能指出最后成功步骤和首个失败阶段。另抽测导入失败、考试交卷及 AI 超时。确认正常首次启动和用户取消不报错。
+- [x] 跑相关 Node 回归，至少覆盖 repository、session-core、cloud-sync、backup-roundtrip、ai-client、storage-usage 和 theme-tokens。用 WideFoldM4 展开和折叠实测查看、导出、清空及重启。对比同一题库连续作答 100 次的耗时、存档写入次数和日志体积，确认无额外存档写入。真机、系统备份恢复及真实多端同步单列结果。
+- [x] 版本已递增，更新版本标签、变更记录、移植进度和模块入口，运行 `apps/harmony/build-hap.ps1` 并归档。
+
+### 验证结果
+
+- ArkTS 检查 52 个文件，0 错误，151 条警告。构建通过。归档 `apps/harmony/dist/haps/Misaka-Quiz-0.9.62-harmony-72-unsigned.hap`。已核对包内版本、包名和两处系统备份排除路径。项目未配置签名。
+- 12 项 Node 检查通过。包括 diagnostics、repository、session-core、cloud-sync、ai-client、ai-usage、backup-roundtrip、storage-usage、theme-tokens、run-regression（39 例）、models-roundtrip、study-ops。
+- 用替身验证改答写入失败后重试、云端版本冲突和回执、AI 超时、考试交卷、导入解码失败和取消导出。日志不可写时，主存档与内存双端同步仍正常。
+- Node 内存替身连续作答 100 题。关闭和开启记录各写主存档 100 次，单次测得 68 ms 和 61 ms，日志 27,569 字节。耗时仅作参考，不能说明真机性能。
+- WideFoldM4 独立测试包展开及折叠均验证查看、导出、清空。核对了导出内容。模拟器注入读取失败、替换失败和 JSON 解析失败。重启后可看到上次记录。未验证真机、系统备份恢复和线上双端同步。
+
+## 已完成：鸿蒙逐题练习修改答案（`0.9.61-harmony` / 71，2026-12-16）
+
+- [x] 首次判题保存错题状态。按题保存修改草稿。提交前再检查错题记录，按最后一次提交重算。离线改答遇到另一端更新同一错题时，交给现有云同步冲突页处理。
+- [x] 接入修改、取消和自动提交。保留滚动与乱序。批量、背题和考试不变。
+- [x] ArkTS 检查无错误，构建通过。最终归档为 `apps/harmony/dist/haps/Misaka-Quiz-0.9.61-harmony-71-unsigned-2.hap`。项目未配置签名。
+- [x] Node 自检通过。包括 session-core、repository、cloud-sync（内存双端）、theme-tokens、study-ops、models-roundtrip、ai-client 和 storage-usage。
+- [x] WideFoldM4 横屏和折叠竖屏实测通过。长题改答不回顶，单选自动提交，多选切题及冷启动保留草稿。取消恢复原答案。改对可移除本次新增错题，也能按原进度恢复掌握。旧版及错题变更提示正确。批量提交和考试交卷流程正常。原存档与设置恢复后哈希一致。未验真机及线上同步。
+
+## 已完成：鸿蒙存储管理（`0.9.60-harmony` / 70，2026-12-16）
+
+- [x] **阶段一（纯逻辑与 Node 自检）**：新增 `state/StorageUsage.ts`（UTF-8 字节计数、容量格式化、路径规范化、`mapImagePaths` 引用采集、1 小时宽限期无主文件筛选、临时文件识别、单题 AI 缓存按库统计）与 `test/harmony-parser-regression/storage-usage.mjs`（6 节断言通过）。
+- [x] **阶段二（平台文件扫描与清理壳）**：新增 `state/StorageFiles.ets`（调用 `storageStatistics.getCurrentBundleStats()` 计算应用总占用 `appSize + dataSize`，新增 `hasReliableDataStats()` 识别模拟器无配额上报 `dataSize === 0` 的兜底展示，汇总互斥「题库 / 缓存 / 其他」三分类；按题库统计题目/题图/AI 缓存与只读学习数据；收集 AI 单题缓存、无主题图、临时文件与系统缓存并提供安全清理）。
+- [x] **阶段三（数据管理页与二级详情页）**：在 `pages/DataManagerPage.ets` 新增「存储空间」分区并自动异步刷新；新增 `pages/StorageDetailPage.ets`（`view=banks` 题库明细与按库清理 AI 缓存、`view=cache` 四类缓存单项清理与「全部清理」），注册 `main_pages.json`。
+- [x] **阶段四（版本同步、全量回归、构包与 WideFoldM4 实测）**：同步版本 `0.9.60-harmony` / 70（`app.json5` / `QuizWidgets.ets` / `CHANGELOG.md` / `docs/harmony/移植进度.md`），补充 `memory.md` 与 `AGENTS.md`；全部 23 项鸿蒙 Node 自检、`devecocli check arkts`（51 文件 0 error）、`build-hap.ps1` 构建归档（最终包 `apps/harmony/dist/haps/Misaka-Quiz-0.9.60-harmony-70-unsigned-2.hap`）与 `git diff --check` 通过；`WideFoldM4` 实测覆盖护眼/暗色/浅色三主题与展开横屏/竖屏旋转、`hasReliableDataStats()` 无配额兜底显示、导入 75.2 KB 带图备份并在 `题库存储` 展示、双库 AI 缓存按单库独立清理（仅删「预防练习题」保留「寄生虫」1 解析/2 问答）、删除测试题库后 1 小时内受宽限期保护、推进系统时间 +2 小时后「无主题图」检出 `75.2 KB · 1 个文件」、以及系统缓存单项清理（释放 `32.0 KB`）与「全部清理」（分项列举并释放 `109.9 KB`，沙箱磁盘清零）；测试后已恢复系统时间、删除临时导入包与测试空目录、还原原 `state.json`/`ai_profiles.json`/`misaka_settings`（SHA-256 核验一致；原 `single_question_ai_cache.json` 为 45 字节空壳已被清理移除）。
+- [ ] 未执行项：真机未测（真机正常返回 `dataSize > 0` 的分支仅由静态代码及边界条件推演，未在真机实测）、`WideFoldM4` 物理折叠动作未测（竖屏排版由旋转 90° 补验）、界面端「临时文件」实机写入旧时间戳残留并清理未单独构造触发（由 `storage-usage.mjs` 规则自检与共用 `removeFiles` 路径覆盖）。
+
+## 已完成：鸿蒙笔记本详情页接入「AI 解析」与「问 AI」（`0.9.59-harmony` / 69，2026-12-15）
+
+- [x] **阶段一（缓存监听与共享组件加固）**：`ai/AiSingleQuestionCache.ets` 新增 `addHistoryListener` 多监听注册与解绑接口（兼容现有 `onHistoryChanged`）；`pages/common/AiQuestionCacheView.ets` 的 `AiTurnCard` 新增 `pendingHintText` 属性以区分交互式页面与只读翻看提示。
+- [x] **阶段二（共享交互式 AI 面板）**：新增 `pages/common/AiSingleQuestionPanel.ets`，与 `PracticePage.ets` 共用 `single_question_ai_cache.json`、AI 多配置（`AiProfileList` 单 `bindSheet`）与 `MisakaAiClient` / `AiUsageStore`；支持原序 `loadWithFallback` 回显与重映射回退提示、「AI 分析本题 / 重新分析本题」流式思维链预览、请求快照安全落库（防返回/完成笔记后串题或丢失）、以及「问 AI / 继续追问」多轮追问历史（展开/收起、流式预览、Markdown/LaTeX 渲染）；遵循「启用题目页 AI 分析」开关，关闭时隐藏操作入口但继续只读保留已缓存记录。
+- [x] **阶段三（笔记本页面与设置同步）**：`pages/NotebookPage.ets` 在详情页题目卡片下方挂载 `AiSingleQuestionPanel`，并在返回列表和「完成笔记」前清除输入框焦点；`pages/AiSettingsPage.ets` 同步更新开关说明文案。
+- [x] **阶段四（回归测试、构包与 WideFoldM4 实测）**：扩充 `test/harmony-parser-regression/ai-client.mjs`（验证练习乱序缓存回落到笔记本原序、笔记本重分析精确命中与双端追问历史互通）；同步版本 `0.9.59-harmony` / 69（`app.json5` / `QuizWidgets.ets` / `CHANGELOG.md` / `docs/harmony/移植进度.md`）；全量 21 项鸿蒙 Node 自检、`devecocli check arkts`（49 文件 0 error）、`build-hap.ps1` 构建归档（`apps/harmony/dist/haps/Misaka-Quiz-0.9.59-harmony-69-unsigned.hap`）与 `git diff --check` 通过；WideFoldM4（展开横屏护眼/暗色/浅色三主题）实测通过：笔记本详情渲染「切换 AI 配置」「重新分析本题」「AI 参考分析」与「问 AI 记录（3）」（含表格/公式/代码 Markdown）、开启/收起追问输入框并输入文本、「切换 AI 配置」弹窗、历史「收起/展开」、关闭「启用题目页 AI 分析」开关后隐藏操作按钮但保留只读缓存展示、以及「完成笔记」正常移出；测试后已还原模拟器原存档/缓存/配置/设置并核验 4 份文件 SHA-256 完全一致。
+- [ ] 未执行项：真机未测（未签名包仅验证模拟器）、在线真实 AI 接口 200 响应与在笔记本页真实发起流式请求落盘未实测（因配置校验仅允许 `https://` 且不消耗真实 API Key，已由 Node 模拟流式客户端与预置缓存及代码路径覆盖）、WideFoldM4 折叠竖屏未单独实测。
+
+## 已完成：鸿蒙版「问 AI」与单题 AI 解析跨场景共享及多页翻看（`0.9.58-harmony` / 68，2026-12-15）
+
+- [x] **阶段一（缓存键分层与旧数据兼容）**：升级 `ai/AiSingleQuestionCacheCodec.ts` 与 `ai/AiSingleQuestionCache.ets`：「问 AI」改为按题目级键（`singleQuestionAiQuestionKey`：`bankId + question.id + 题目指纹`）完全共享，旧版分散在多作答/乱序 5 元组键下的对话历史加载时自动合并去重并推断乱序记录 `displayOrder`（`displayOptionOrderCode` / `formatDisplayOrderDiffNote`）；单题 AI 解析新增 `loadWithFallback`（O(1) 二级索引 `latestEntryKeyByQuestionKey`：优先精确匹配当前作答，未命中时回退显示本题最新缓存并自动重映射 `optionAnalyses`、单/多选纯字母 `suggestedAnswer` 与 `cachedUserAnswerDisplay`）与 O(1) 卡片摘要 `summary()`。
+- [x] **阶段二（共享查看组件与全入口接入）**：新增 `pages/common/AiQuestionCacheView.ets`（`AiSingleAnalysisCard`、`AiTurnCard`、`AiQuestionCacheSheet`、`aiCacheSummaryLabel`），零内联色、全量适配浅色/暗色/护眼三主题；接入 `PracticePage.ets`（提交或背题后自动展开历史「问 AI 记录」支持收起/展开，保留「继续追问」输入并记录乱序提示，严格保持防剧透与切题隔离、不翻转整页 `tick`）、`FavoritePage.ets` 与 `WrongBookPage.ets`（列表卡片条件展示「AI 记录」入口，顶部稳定节点挂载 `AiQuestionCacheSheet` 规避双 `bindSheet` 冲突，从两页进入做题或背题无缝互通）。
+- [x] **阶段三（自检、构包与 WideFoldM4 实测）**：扩充 `test/harmony-parser-regression/ai-client.mjs` 与 `session-core.mjs`；同步版本 `0.9.58-harmony` / 68（`app.json5` / `QuizWidgets.ets` / `CHANGELOG.md` / `docs/harmony/移植进度.md`）；全量 21 项鸿蒙 Node 自检、`devecocli check arkts`（0 error）、`build-hap.ps1` 构建归档（最终包 `apps/harmony/dist/haps/Misaka-Quiz-0.9.58-harmony-68-unsigned-2.hap`）与 `git diff --check` 通过；WideFoldM4（展开横屏护眼与暗色主题）实测通过：收藏夹/错题本列表仅对有缓存题显示「AI 记录」入口、共享半模态完整渲染乱序重映射解析与含 Markdown 表格/公式/乱序提示的「问 AI」记录且不与「按分组/错题范围」弹窗冲突；错题本「打开本题」在普通练习提交前严守不剧透、提交后（含不同随机乱序）自动展示回退分析与「问 AI 记录（2）」（含收起/展开与继续追问输入框）、背题模式即时展示；测试后已还原模拟器原存档/缓存/配置/设置并核验 SHA-256 一致。
+- [ ] 未执行项：真机未测（未签名包仅验证模拟器）、在线真实 AI 接口 200 响应与发送新追问真实流式落盘未实测（由预置缓存与 Node 模拟并发流式测试覆盖）、`WideFoldM4` 折叠竖屏未单独实测。
+
+## 已完成：鸿蒙 AI 解析与题目公式/Markdown 显示修复（`0.9.57-harmony` / 67，2026-12-15）
+
+- [x] **阶段一（LaTeX 格式化核心）**：新增纯 TS 模块 `state/LatexDisplayFormatter.ts`（单遍词法命令匹配、大小写希腊字母、重音、分式根式、上下标与环境，内置货币与 `snake_case`/行内代码防误伤），新增 `test/harmony-parser-regression/latex-display.mjs` 全通。
+- [x] **阶段二（Markdown 解析与原生渲染）**：升级 `ai/AiAnswerMarkdown.ts`（分隔线、块级公式、围栏代码、行内代码、引用块、斜体/粗斜体/删除线、嵌套列表、链接、表格公式内 `|` 防护与 `<br>`、内容哈希 block key、以及融合 `aiAnalysisParagraphs` 超 100 字分段能力的 `parseAiAnalysisMarkdown`）与 `pages/common/AiAnswerMarkdownView.ets`（全令牌三主题适配），扩充 `test/harmony-parser-regression/ai-answer-markdown.mjs` 全通。
+- [x] **阶段三（全量界面接入）**：接入 `PracticePage.ets`、`QuizWidgets.ets`、`BankListPage.ets`、`ImportPage.ets`、`ExamPage.ets`、`QuestionSearchPage.ets`、`BankDetailPage.ets`、`FavoritePage.ets`、`WrongBookPage.ets`、`NotebookPage.ets`、`RecordDetailPage.ets`、`ExamResultPage.ets` 只读展示位，编辑输入框与本地缓存原文保持不动。
+- [x] **阶段四（回归测试、构包与 WideFoldM4 实测）**：同步版本 `0.9.57-harmony` / 67；13 项鸿蒙 Node 自检、`devecocli check arkts`（47 文件 0 error）、`build-hap.ps1` 构建归档（`apps/harmony/dist/haps/Misaka-Quiz-0.9.57-harmony-67-unsigned.hap`）与 `git diff --check` 通过；WideFoldM4（展开横屏护眼/浅色/暗色三主题 + 折叠竖屏暗色 + `BankDetailPage`）实测通过（核对两张用户截图全部公式与 `---` 分隔线、Q2 超百字 3 段智能拆分、Q3 `cases` 与 `$50-$100` 货币保护、扩展 Markdown 全语法）；已清除测试缓存与临时密钥并还原原存档/配置/设置（SHA-256 校验一致）。
+- [x] **阶段五（第二轮全量实机补测，基于合入后的 `0.9.59-harmony` / 69，2026-12-15）**：`WideFoldM4` 重测并补齐第一轮未点开的页面：收藏夹/错题本列表卡与共享 `AiQuestionCacheSheet`（解析、表格与 3 轮追问）、笔记本列表与详情 3 轮对话/代码/引用/含竖线表格、`PracticePage`「✎ 编辑」快速编辑 `TextArea` 保留原始 `$...$` 未格式化、跨库 `QuestionSearchPage` 搜 `0.05` 展开态公式、题库管理 `AI 题库分析` 弹窗、`ExamPage` → 交卷 `ExamResultPage` → `RecordDetailPage`、以及 `ImportPage` 粘贴解析预览格式化 vs 编辑框保留 raw LaTeX；同时全量重跑 `22` 项鸿蒙 Node 自检、`devecocli check arkts`（49 文件 0 error）与 `git diff --check` 通过；测试后已完整写回原 4 份设备文件并核验 SHA-256 一致，冷启动恢复 `预防医学 章节小测`（6 库）后正常停机。
+- [ ] 未执行项：真机未测（未签名包仅验证模拟器）、在线真实 AI 接口 200 响应未实测（由预置本地单题缓存复现，题库 AI 报告六大板块因设备无预置 `ai_cache.json` 未做在线生成实测，已由静态代码与 `ai-answer-markdown.mjs` 覆盖）、`apps/web` 按范围规则未修改。
+
+## 已完成：鸿蒙版最近 5 场练习进度保护（`0.9.56-harmony` / 66，2026-12-14）
+
+- [x] **阶段一（现状核对）**：核对协作文档、鸿蒙 `0.9.55-harmony` / 65、Android `QuizRepository.kt` 基准、全部练习入口与云同步 V4 队列；保留工作区既有 Web/sync 改动；确认本机无 Go 工具链。
+- [x] **阶段二（纯逻辑与快照）**：新增 `state/PracticeRetention.ts`（`MAX_SAVED_PRACTICES = 5`、`hasSubmittedAnswer`、`snapshotLastActiveAt`、`computeSavedRetention`、`selectAccountPractices`）；扩展 `PracticeSessionCore.ts` 的 `lastActiveAt`、`isCurrent`、`observeActiveAt`、切换事务抑制与旧存档兼容；`session-core.mjs` 补齐 S01–S15 全通。
+- [x] **阶段三（本地自动暂存与回滚）**：`QuizRepository.ets` 建立统一练习启动事务 `runPracticeTransaction`、`startPractice`、`startSequentialPractice` 与 `resumeSavedPractice(sessionId)`，接入普通/顺序/错题/收藏/今日复习/单题入口，优化 `deleteBank`（仅清理引用被删题库的会话）与 `applyBackupImport`（合并导入保留有效练习）；`repository.mjs` 补齐 R01–R24 全通。
+- [x] **阶段四（云同步保留与独立自动淘汰）**：扩展 `CloudCodec.ts` / `CloudQueue.ts` / `CloudSync.ets` 支持 `lastActiveAt` / `isCurrent` 头部同步、全账号唯一当前练习选择、`PracticePage` 本机现场保护（`deferredPracticeSession` + `parked`）以及与普通编辑队列分离的独立自动清理批次（`flightIsCleanup`、`buildCleanupPlan`、`applyCleanupAck`，409 撤销重算、同操作编号重试、防旧设备复活）；`cloud-sync.mjs` 补齐 C01–C20 及 8 项服务端不变量校验全通。
+- [x] **阶段五（界面优化与模拟器实测）**：`Index.ets` 移除开始新练习结束弹窗并改用列表卡片展示暂存练习（`X/5`、标题省略号、题号、时间、按 `sessionId` 恢复及失效/损坏提示），`PracticePage.ets` 接入 `setPracticePageActive` / `leavePracticePage`，`WrongBookPage.ets` / `FavoritePage.ets` 增加防连点；WideFoldM4（展开横屏浅色/护眼/暗色）与 PhoneAPI26（窄屏竖屏超长题库名省略）实测场景 A–F 全部通过，两台模拟器原存档与设置还原后 SHA-256 均与测试前一致。
+- [x] **阶段六（性能验证、版本同步与归档）**：5 组规模性能基准通过（6 场 × 1000 题存档 2.33 MB、冷启动 10.3 ms、恢复 13.1 ms、切换增量仅 1704 B 且不重传 `sheet:`）；同步 `0.9.56-harmony` / 66（`app.json5` / `QuizWidgets.ets` / `CHANGELOG.md` / `docs/harmony/移植进度.md`）；18 项鸿蒙 Node 自检、`devecocli check arkts`（0 error）、`build-hap.ps1` 归档（`apps/harmony/dist/haps/Misaka-Quiz-0.9.56-harmony-66-unsigned.hap`）与 `git diff --check` 通过。
+- [ ] 未执行项：本机未安装 Go，未跑 `apps/sync` `go test -run TestHarmonyQueues` 真实回环测试；未测两台真机与线上云服务；未测 WideFoldM4 真折叠动作（窄屏竖屏由 PhoneAPI26 补验）。
+
+## 已完成：鸿蒙版更新同步至 Web 版（六阶段全部完成，`v0.8.5-web`）
+
+- [x] **阶段一（`v0.8.0-web`，2026-12-14）**：只读提取鸿蒙 54 个纯 `.ts` 模块至 `apps/web/js/harmony-core.js`（跳过 `HandbookImport.ts` / `HandbookIndex.ts`）；新增 `apps/web/js/web-storage.js`（IndexedDB `misaka_quiz_web_db` 持久化 + `localStorage` 首次迁移 + 纯 JS STORE ZIP 打包器）；新增 `apps/web/js/web-state-adapter.js`（保留 `Option.analysis`、接入鸿蒙 `AnswerJudge` 与 `JudgeResultRepair` 修复历史判断题误判、同组重命名撞名后缀与删库级联清理、v3 ZIP/JSON 完整备份双向互通）；局部挂载 `apps/web/index.html`、`apps/web/app.js` 与 `.github/workflows/pages.yml`（`branches: [Harmony]`）。
+- [x] 阶段一验证：Node `node tools/build-web-core.mjs` 生成 54 个模块并全部 `load` 通过；`node test/web-regression/phase1-storage-and-backup.mjs` 通过（IndexedDB 模拟迁移与落盘、`Option.analysis` 保留、反向判断题判分与历史误判自动修复、同组重命名与级联删库、Web ↔ 鸿蒙含 PNG/逐项解析/待做笔记/斩题/顺序进度 v3 ZIP 双向合并与覆盖互通）；临时本地静态服务浏览器实测首页启动、版本标签、`#save-all-btn` 数据库保存提示、`#export-all-zip-btn` 导出 v3 ZIP（307,364 字节，0 控制台错误）；`git diff --exit-code apps/harmony test/harmony-parser-regression` 输出为空。
+- [x] **阶段二（`v0.8.1-web`，2026-12-14）**：新增 `apps/web/js/web-importer-p2.js`（`MisakaWebImporter`，桥接鸿蒙 `QuizImportParser` / `XmlDecoders` / `ExcelQuestionTableParser` / `DualFileMerger`，实现 A3/B1 展开、选项数组独立克隆、`Option.analysis` 与原字符串题号保留、DOCX/XLSX 解码、10 题标准示例与导入区单/双文件拖拽）；`apps/web/index.html` 与 `apps/web/app.js` 接入单/双文件导入、`loadSample()`、表格 `A项解析` 等列解析、`#edit-modal` 逐项解析动态编辑区及「总解析」标签、`stripImportAnalysis` 清空选项解析与确认导入/二次编辑题号保留。
+- [x] 阶段二验证：`node --check apps/web/js/web-importer-p2.js` 与 `node --check apps/web/app.js` 通过；`node test/web-regression/phase2-parser-parity.mjs` 通过（39 个基准回归样本 100% 匹配、11 题 A3/B1 分卷跨卷同号与 B1 `options[]` 隔离 + 双文件合并、`docs/标准题库格式示例/标准题库格式示例.docx` 真文件与 10 题示例 10 题/10 答案/0 警告完全对齐、XLSX/CSV 逐项解析列识别、`CodeLikeTextGuard` 代码防误判、UI/版本校验）；临时本地静态服务浏览器实测 10 题示例一键填入/识别、A3/B1 B1 第 9/10 题各自逐项解析独立回显与保存、切换 `blank` 后 `#edit-option-analyses-wrap` 彻底隐藏且常态不显示拖拽提示条、创建 10 题新题库（0 控制台错误）；`phase1-storage-and-backup.mjs` 与 `git diff --exit-code apps/harmony test/harmony-parser-regression` 通过。
+- [x] **阶段三（`v0.8.2-web`，2026-12-14）**：新增 `apps/web/css/misaka-v2.css`（全 CSS 变量，零硬编码白底）与 `apps/web/js/web-practice-exam-p3.js`（`MisakaWebSession`，复用鸿蒙 `OptionShuffle` / `QuestionSplitLayout` / `AnswerJudge` / `PracticeData` / `PendingNotes`），挂载 `apps/web/index.html` 与 `apps/web/app.js`；补齐刷题偏好（即时/批量与每组题数、背题模式、斩题模式、练习/考试独立选项乱序与升序答案及逐项解析跟随、自动下一题及查看解析防呆取消）、`state.practiceSession` 退出保留现场 vs 结束仅结算已判题、首页「继续训练（X / Y）」与最多 10 场暂存切换、顶栏整数正确率（向下取整）、快速编辑与双 `<span>` 对齐笔记/收藏工具栏、判题原地更新不跳滚动条、练习与考试共用横屏可拖动分栏答题卡（`<80px` 吸附收起、列数与行锚点滚动补偿、窄屏自动切抽屉）、`PageUp`/`PageDown` 翻页、考试配置记忆与仅文本刷新的倒计时、成绩页「只看错题」与逐项解析。
+- [x] 阶段三验证：`node --check apps/web/js/web-practice-exam-p3.js`、`node --check apps/web/app.js` 与 `node test/web-regression/phase1-storage-and-backup.mjs`、`phase2-parser-parity.mjs`（同步动态版本断言）、`phase3-session-and-split.mjs` 三套回归全过；本地静态服务 + Playwright 无头 Edge 实测 `1280×820` 横屏双栏 `300px/6列`、分隔条拖拽缩至 `200px/3列`→左拖吸附收起→拉手恢复 `300px`、笔记在收藏左侧且双 `<span>` 对齐、判题原地更新不重建题干节点、翻回已答题恢复反馈、`PageUp`/`PageDown` 翻页、`430×840` 窄屏抽屉在扩回横屏时自动收起、退出保留现场→页面刷新 IndexedDB 冷启动恢复「继续训练（5 / 10）」→结束结算清横幅、考试双栏与倒计时仅更新文本不重建 DOM 及成绩页「只看错题」（0 运行时异常，仅原有可选 `/libs/mathjax/tex-mml-chtml.js` 404）；`git diff --check` 与 `git status --porcelain apps/harmony test/harmony-parser-regression` 输出为空。
+- [x] **阶段四（`v0.8.3-web`，2026-12-14）**：新增 `apps/web/js/web-lists-search-p4.js`（`MisakaWebLists`，复用鸿蒙 `PendingNotes` / `QuestionSearch` / `WrongBookOps` / `BankGroups` / `AnswerJudge`），补充 `apps/web/js/web-practice-exam-p3.js`（`startCustomPractice`、单题背题覆盖与记笔记角标刷新）与 `apps/web/css/misaka-v2.css`（全 CSS 变量，零硬编码白底），局部挂载 `apps/web/index.html`、`apps/web/app.js` 与 `CHANGELOG.md`；补齐待做笔记本（`#notebook`，按加入升序、缺号补题库位、原地完成与侧栏/首页角标同步）、错题本/收藏夹独立两级范围选择器（`wrongBookScope` / `favoriteScope`，左箭头展开二级库、未分组严格隔离、不改首页练习与考试范围）、五题型胶囊、错题背题允许已掌握、全页搜索与原筛选开练严格隔离及切页清空搜索词、40 条/块 `IntersectionObserver` 按需渲染与单题原地刷新、题库管理搜索/分组批量移动重命名解散与全量题库详情（含已斩题恢复）、独立跨库「搜题」（`#search`，四字段含逐项解析）及学习记录单条删除与完整明细「只看错题」。
+- [x] 阶段四验证：`node --check` 语法检查通过；`node test/web-regression/phase1-storage-and-backup.mjs`、`phase2-parser-parity.mjs`、`phase3-session-and-split.mjs`、`phase4-notes-search-lists.mjs` 四套回归全绿；本地静态服务 + Playwright 无头 Edge 实测 1,000 题模拟数据：错题本/收藏夹切页首屏仅渲染 `40` 张卡片（含点击切换耗时 `109ms` / `47ms`）、点击追加至 `80` 张、单题标记已掌握原地移除不重建其余卡片、全页搜「阿莫西林」命中 B 组已掌握且横幅明确保持原筛选范围 `299` 道、切页自动清空搜索词、待做笔记本按 `17. 测试题17` / `2. 测试题2` 顺序展示且完成第一条后仍显示 `2. 测试题2` 并同步侧栏角标 `2 -> 1`、跨库搜题命中逐项解析、题库详情一键恢复已斩题、学习记录完整明细「只看错题」筛选（0 页面异常）；`git diff --check` 与 `git status --porcelain apps/harmony test/harmony-parser-regression` 输出为空。
+- [x] **阶段五（`v0.8.4-web`，2026-12-14）**：新增 `apps/web/js/web-ai-suite-p5.js`（`MisakaWebAI`，直接复用鸿蒙全部 11 个纯逻辑 AI 模块：`AiProfiles` / `Gemini` / `AiCodec` / `AiPrompts` / `AiSse` / `AiSuggestions` / `AiTypes` / `AiSingleQuestionCacheCodec` / `AiAnswerMarkdown` / `AiAnalysisParagraphs` / `AiUsage`），补充 `apps/web/css/misaka-v2.css`（全 CSS 变量，零硬编码白底），局部挂载 `apps/web/js/web-practice-exam-p3.js`、`apps/web/index.html`、`apps/web/app.js` 与 `CHANGELOG.md`；补齐 AI 多配置与独立密钥存储（IndexedDB `kv['ai_profiles']`/`kv['ai_secrets']`，旧单配置自动无损迁移）、Gemini 原生协议/模型列表限高弹窗/动态思考强度（2.5 预算 & 3+ 等级）、全局 6 项功能开关与 3 项限额、统一 SSE 流式传输与停滞看门狗（Watchdog）及 28px 固定高度单行思考尾迹、练习页单题 AI 错因分析（独立「AI 总解析」标题、来源模型与一致性徽标、超 100 字智能分段不拆公式、逐项理由、切题快照隔离、重分析失败保旧缓存）与「问 AI」多轮追问 XSS 安全原生 Markdown 渲染、导入页 AI 三件套（核对建议卡一键采纳/补解析/重构原文）与 `#edit-modal` 单题 AI 补解析、题库管理多选顺序流式「AI 分析题库」六段式报告与知识点关联图谱、以及按月实报「Token 用量统计」每日趋势与四维交叉下钻排行。
+- [x] 阶段五验证：`node --check apps/web/js/web-ai-suite-p5.js` 通过；`node test/web-regression/phase1-storage-and-backup.mjs`、`phase2-parser-parity.mjs`、`phase3-session-and-split.mjs`、`phase4-notes-search-lists.mjs`、`phase5-ai-suite.mjs` 五套回归全绿（含旧配置迁移、Gemini 思考强度与 `geminiBody`、`AiSse` 跨块半行/坏行/单行预览、单题缓存隔离/重分析保旧/并发追问乱序按 ID 回填/删库清缓存、Markdown 防 XSS 与公式不拆断分段、OpenAI/Gemini 实报 `AiUsage` 四维交叉统计）；本地模拟 SSE 服务 + Playwright 无头 Edge 实测 Gemini `2.5-flash` 思考档位动态联动、配置保存、练习判题后流式单题分析（3 段智能分段保留 `$a+b=c。d=1$` 公式与来源模型徽标）、「问 AI」追问渲染 GFM 表格且 `<img onerror>` 零 XSS 泄露、Token 统计弹窗实报汇总（总 `400` / 输入 `240` / 输出 `160` / `2` 次调用，0 页面异常）；`git diff --check` 与 `git status --porcelain apps/harmony test/harmony-parser-regression` 输出为空。
+- [x] **阶段六（`v0.8.5-web`，2026-12-14）**：新增 `apps/web/js/web-theme-appearance-p6.js`（`MisakaWebTheme`）与 `apps/web/js/web-cloud-sync-p6.js`（`MisakaWebCloud`），只读复制鸿蒙 3 张重绘版 Misaka WebP 素材（`illus_splash.webp` / `illus_splash_wide.webp` / `illus_me.webp`）；在 `styles.css` 与 `misaka-v2.css` 落地浅色/暗色/护眼三套视觉主题（21 个核心语义色令牌 100% 对齐鸿蒙）、`<head>` 同步读 `localStorage` 防白屏闪烁（FOUC）与 `<meta name="theme-color">` 同步、顶栏/侧栏快捷切换、刷题字号缩放（88%/100%/114%/128%）、紧凑选项、Misaka 插画与开屏开关及简洁关于卡片；完整接入私人云同步 V4（复用 `CloudCodec` / `CloudQueue` / `PracticeData`，设备凭证独立存 IndexedDB `kv['cloud_token_*']`，支持 SHA-256 题图去重、首页 `#home-cloud-bar-p6` 状态条与远端练习接续/冲突处理、换号拦截与首次合并前备份，并修复 `WebCloudTransport` `fetch` 绑定与主题切换立即刷盘）；`apps/sync/` 新增 `SYNC_CORS_ORIGIN` 环境变量支持浏览器 CORS、Caddy 同域托管注释及 `TestCORS` 单元测试。
+- [x] 阶段六验证：`node --check apps/web/js/web-theme-appearance-p6.js` / `web-cloud-sync-p6.js` / `app.js` 语法检查通过；阶段一～阶段六全量 Node 回归（`phase1-storage-and-backup.mjs` 至 `phase6-theme-and-cloud.mjs`）全部通过；本地静态服务 + 模拟 V4 同步服务 + Playwright 无头 Edge 实测通过（版本号 `v0.8.5-web` 对齐、顶栏 `light -> dark (#0E1627) -> eye_care (#EDE5DA)` 切换及刷新后保持 `eye_care` 且无 FOUC、设置页关闭 Misaka 模式生效 `.misaka-mode-off` 与字号缩放 `128%`、连接本地模拟 V4 同步服务确认合并登录并完成初次提交 `head=1`、设置页显示退出按钮 `#cloud-logout-btn-p6`、首页显示 `#home-cloud-bar-p6` 状态条与账号、全程 `pageerror = 0`）；`git diff --check` 与 `git status --porcelain apps/harmony test/harmony-parser-regression` 输出为空。
+- [ ] 环境受限未执行项：本机未安装 Go 工具链（`go` 命令不可用），`apps/sync/` 下 `go test -v ./...`（含原有 `TestSync`/`TestEmptyUpgradeAndLimits` 与新增 `TestCORS`）待在具备 Go 环境或 CI 中补跑。
 
 ## 已完成：移除鸿蒙系统接续（2026-12-14）
 

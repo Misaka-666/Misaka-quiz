@@ -233,3 +233,47 @@ func TestEmptyUpgradeAndLimits(t *testing.T) {
 		}
 	}
 }
+
+func TestCORS(t *testing.T) {
+	dir := t.TempDir()
+	s, err := open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.db.Close()
+
+	// 默认允许 *，OPTIONS 预检直接返回 204
+	t.Setenv("SYNC_CORS_ORIGIN", "")
+	r1 := httptest.NewRequest("OPTIONS", "/v1/login", nil)
+	r1.Header.Set("Origin", "https://misaka-666.github.io")
+	w1 := httptest.NewRecorder()
+	s.ServeHTTP(w1, r1)
+	if w1.Code != 204 {
+		t.Fatalf("OPTIONS status got %d want 204", w1.Code)
+	}
+	if got := w1.Header().Get("Access-Control-Allow-Origin"); got != "*" {
+		t.Fatalf("default ACAO got %q want *", got)
+	}
+	if got := w1.Header().Get("Access-Control-Allow-Headers"); got != "Authorization, Content-Type" {
+		t.Fatalf("ACAH got %q", got)
+	}
+
+	// 白名单精确匹配并回显 Origin + Vary: Origin
+	t.Setenv("SYNC_CORS_ORIGIN", "https://misaka-666.github.io, https://quiz.example.com")
+	r2 := httptest.NewRequest("OPTIONS", "/v1/login", nil)
+	r2.Header.Set("Origin", "https://misaka-666.github.io")
+	w2 := httptest.NewRecorder()
+	s.ServeHTTP(w2, r2)
+	if w2.Code != 204 || w2.Header().Get("Access-Control-Allow-Origin") != "https://misaka-666.github.io" || w2.Header().Get("Vary") != "Origin" {
+		t.Fatalf("allowlist match failed: code=%d acao=%q vary=%q", w2.Code, w2.Header().Get("Access-Control-Allow-Origin"), w2.Header().Get("Vary"))
+	}
+
+	// 非白名单 Origin 不回显 ACAO
+	r3 := httptest.NewRequest("GET", "/v1/pull?since=0", nil)
+	r3.Header.Set("Origin", "https://evil.example.com")
+	w3 := httptest.NewRecorder()
+	s.ServeHTTP(w3, r3)
+	if w3.Code != 401 || w3.Header().Get("Access-Control-Allow-Origin") != "" {
+		t.Fatalf("disallowed origin got code=%d acao=%q", w3.Code, w3.Header().Get("Access-Control-Allow-Origin"))
+	}
+}
