@@ -958,9 +958,10 @@
         scopeValue: session.scopeValue || ''
       };
     }
-    if (session.scopeType === 'BANK' && session.scopeValue && nextIndex >= 0 && nextIndex < session.baseItemKeys.length) {
+    if (session.scopeValue && nextIndex >= 0 && nextIndex < session.baseItemKeys.length) {
       state.practiceSequentialProgress = state.practiceSequentialProgress || {};
-      state.practiceSequentialProgress[`bank:${session.scopeValue}`] = nextIndex;
+      const pKey = session.scopeType === 'GROUP' ? `GROUP:${session.scopeValue}` : `BANK:${session.scopeValue}`;
+      state.practiceSequentialProgress[pKey] = nextIndex;
     }
   }
 

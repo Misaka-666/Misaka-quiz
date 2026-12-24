@@ -336,17 +336,23 @@
     };
   }
 
-  function webStateToHarmonyCollections(state, questionMapper = webQuestionToHarmony) {
+  function webStateToHarmonyCollections(state, questionMapper = webQuestionToHarmony, fallbackNow = Date.now()) {
     ensureExtendedState(state);
-    const banks = (state.banks || []).map(b => {
+    const seenBankIds = new Set();
+    const banks = [];
+    for (const b of (state.banks || [])) {
+      if (!b || typeof b !== 'object') continue;
+      const bid = String(b.id || '');
+      if (!bid || seenBankIds.has(bid)) continue;
+      seenBankIds.add(bid);
       const hb = new Models.QuizBank(
-        String(b.id || ''),
+        bid,
         String(b.name || '未命名题库'),
         Models.normalizeBankGroupName(b.groupName != null ? String(b.groupName) : '')
       );
       hb.questions = (b.questions || []).map((q, i) => questionMapper(q, i));
-      return hb;
-    });
+      banks.push(hb);
+    }
     const bankById = new Map(banks.map(b => [b.id, b]));
     const qMapByBank = new Map();
     banks.forEach(b => {
@@ -356,6 +362,7 @@
     });
 
     const wrongBook = [];
+    const seenWrong = new Set();
     for (const bid of Object.keys(state.wrongBook || {})) {
       const list = Array.isArray(state.wrongBook[bid]) ? state.wrongBook[bid] : [];
       const bank = bankById.get(bid);
@@ -364,13 +371,16 @@
         if (!raw || typeof raw !== 'object') continue;
         const qid = String(raw.id || '');
         if (!qid) continue;
+        const wKey = `${bid}#${qid}`;
+        if (seenWrong.has(wKey)) continue;
         const foundQ = qm ? qm.get(qid) : null;
         const q = raw.nativeQuestion && typeof raw.nativeQuestion === 'object'
           ? questionMapper(raw.nativeQuestion, 0)
           : (foundQ || null);
         if (!q) continue;
         if (foundQ && !q.id) q.id = foundQ.id;
-        const ts = toMillis(raw.timestamp, null) || toMillis(raw.lastWrongAt, Date.now());
+        seenWrong.add(wKey);
+        const ts = toMillis(raw.timestamp, null) || toMillis(raw.lastWrongAt, fallbackNow);
         const entry = new Models.WrongQuestionEntry(
           bid,
           bank ? bank.name : String(raw.bankName || ''),
@@ -401,25 +411,32 @@
       const bank = bankById.get(bid);
       const qm = qMapByBank.get(bid);
       const metaForBank = favMetaAll[bid] || {};
+      const seenFav = new Set();
       for (const qid of qids) {
+        if (!qid || seenFav.has(qid)) continue;
         const meta = metaForBank[qid];
         const q = (qm && qm.get(qid)) || (meta && meta.question ? questionMapper(meta.question, 0) : null);
         if (!q) continue;
-        const favoritedAt = toMillis(meta && meta.favoritedAt, Date.now()) || Date.now();
+        seenFav.add(qid);
+        const favoritedAt = toMillis(meta && meta.favoritedAt, fallbackNow) || fallbackNow;
         favorites.push(new Models.FavoriteQuestionEntry(bid, bank ? bank.name : '', q, favoritedAt));
       }
     }
 
     const records = [];
+    const seenRecIds = new Set();
     for (const r of state.records || []) {
       if (!r || typeof r !== 'object') continue;
+      const rid = String(r.id || makeRandId('rec'));
+      if (seenRecIds.has(rid)) continue;
+      seenRecIds.add(rid);
       const bid = r.bankId ? String(r.bankId) : null;
       const bank = bid ? bankById.get(bid) : null;
-      const ts = toMillis(r.date || r.timestamp, Date.now()) || Date.now();
+      const ts = toMillis(r.date || r.timestamp, fallbackNow) || fallbackNow;
       const source = String(r.nativeSource || r.mode || '练习');
       const title = String(r.nativeTitle || r.name || r.mode || '练习');
       const rec = new Models.StudyRecord(
-        String(r.id || makeRandId('rec')),
+        rid,
         String(r.bankName || (bank ? bank.name : '')),
         source,
         title,
@@ -1358,6 +1375,9 @@
     harmonyQuestionToWeb,
     webBankToHarmony,
     harmonyBankToWeb,
+    webStateToHarmonyCollections,
+    convertHarmonyRecordToWeb,
+    convertHarmonyWrongToWeb,
     evaluateWebQuestion,
     runLegacyJudgeRepairOnce,
     renameBankSafely,

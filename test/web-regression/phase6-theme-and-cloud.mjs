@@ -423,7 +423,38 @@ function readHarmonyColors(relPath) {
   assert.equal(headCount, 1);
   assert.equal(putCount, 1);
   const pulled = await trans.pull(0);
-  assert.ok(String(pulled.Changes[0].Value.images[0].localPath).startsWith('data:image/png;base64,'), '下载题图校验 SHA-256 后应还原为可渲染图片引用');
+  const imgDataUrl = String(pulled.Changes[0].Value.images[0].localPath);
+  assert.ok(imgDataUrl.startsWith('data:image/png;base64,'), '下载题图校验 SHA-256 后应还原为可渲染图片引用');
+  assert.equal(trans.assetMetaByDataUrl.get(imgDataUrl)?.sha256, expectedSha, '下载题图必须记录 sha256 元数据防存储管理误判无主');
+  // 再次拉取同一 SHA 题图必须命中 MisakaWebStorage 本地缓存，不再重复发起 HTTP GET
+  let secondGetCount = 0;
+  const cachedTrans = new WebCloud.WebCloudTransport(tj, async (url, init = {}) => {
+    if ((init.method || 'GET').toUpperCase() === 'GET' && url.includes('/v1/images/')) {
+      secondGetCount++;
+    }
+    return mockFetch(url, init);
+  });
+  const pulled2 = await cachedTrans.pull(0);
+  assert.equal(pulled2.Changes[0].Value.images[0].localPath, imgDataUrl);
+  assert.equal(secondGetCount, 0, '已缓存 SHA-256 题图二次拉取必须命中本地缓存，0 次重复 HTTP GET');
+
+  // 批量模式云端快照恢复必须补齐 submittedGroups
+  const batchRestored = WebCloud.cloudSessionDocToWeb({
+    version: 1, sessionId: 'batch_sync_1', revision: 'r1', mode: 'batch_review',
+    index: 0, batchGroupSize: 2, batchSubmitted: true,
+    keys: ['b1#q1', 'b1#q2', 'b1#q3'],
+    banks: { 'b1#q1': 'b1', 'b1#q2': 'b1', 'b1#q3': 'b1' },
+    questions: [
+      Models.questionToJson(new Models.Question('q1', Models.QuestionType.SINGLE, 'Q1')),
+      Models.questionToJson(new Models.Question('q2', Models.QuestionType.SINGLE, 'Q2')),
+      Models.questionToJson(new Models.Question('q3', Models.QuestionType.SINGLE, 'Q3'))
+    ],
+    drafts: {},
+    resultKeys: ['b1#q1'],
+    results: { questionResults: [{ questionId: 'q1', userAnswer: ['A'], correct: true }] }
+  });
+  assert.equal(batchRestored.submittedGroups[0], true, '批量练习云端快照恢复应标记第 0 组已提交');
+  assert.equal(batchRestored.submittedGroups[1], undefined);
 
   // 401 -> CloudAuthError, 429 -> 限流提示, 400 note -> 升级服务提示, 409 commit -> -1
   const errTrans = (status) => new WebCloud.WebCloudTransport(tj, async () => ({ status }));
@@ -434,7 +465,115 @@ function readHarmonyColors(relPath) {
   await assert.rejects(() => errTrans(400).push(noteBatch), /升级同步服务/);
   assert.equal(await errTrans(409).push(noteBatch), -1);
 
-  console.log('[PASS] 4. Web↔鸿蒙双客户端云同步 V4 联调（并发错题/跨端续答/幂等去重/孤儿笔记/换号拦截/题图SHA-256）');
+  // (f2) 真实鸿蒙 StudyRecord（含 questionResults 与多空填空）双向云同步回归（防 qr.correctAnswer.slice / q.answer.slice 崩溃）
+  {
+    const hqRec = new Models.Question('q_rec_1', Models.QuestionType.SINGLE, '云同步学习记录测试题');
+    hqRec.options = [new Models.Option('A', '甲', ''), new Models.Option('B', '乙', '')];
+    hqRec.answer = ['A'];
+    const hRec = new Models.StudyRecord('rec_harmony_1', '生理学', 'PRACTICE', '顺序练习', 1, 1, 1700000100000);
+    hRec.bankId = 'bank_rec_1';
+    hRec.durationSeconds = 45;
+    hRec.earnedScore = 1;
+    hRec.totalScore = 1;
+    const hQr = new Models.StudyQuestionResult(hqRec, ['A'], true, 'A');
+    hQr.earnedScore = 1;
+    hQr.maxScore = 1;
+    hQr.sourceBankId = 'bank_rec_1';
+    hQr.sourceBankName = '生理学';
+    hRec.questionResults.push(hQr);
+
+    const hBankRec = new Models.QuizBank('bank_rec_1', '生理学', '未分组');
+    hBankRec.questions.push(hqRec);
+
+    const cloudDocFromHarmony = {
+      banks: [Models.bankToJson(hBankRec)],
+      wrongBook: [],
+      favoriteQuestions: [],
+      slashedQuestions: [],
+      studyRecords: [Models.studyRecordToJson(hRec)],
+      pendingNotes: [],
+      practiceSequentialProgress: {},
+      completedPracticeIds: [],
+      savedPractices: [],
+      practiceSession: {}
+    };
+
+    const targetWebState = { banks: [], wrongBook: {}, favorites: {}, records: [], settings: {} };
+    WebCloud.applyCloudDocToWebState(targetWebState, cloudDocFromHarmony);
+    assert.equal(targetWebState.records.length, 1);
+    assert.equal(targetWebState.records[0].id, 'rec_harmony_1');
+    assert.equal(targetWebState.records[0].details.length, 1);
+    assert.deepEqual(targetWebState.records[0].details[0].answer, ['A']);
+    assert.deepEqual(targetWebState.records[0].details[0].chosen, ['A']);
+    assert.equal(targetWebState.records[0].details[0].questionId, 'q_rec_1');
+
+    // Web 回推到云端再由鸿蒙 parseStudyRecord 解析，必须无异常且字段完整
+    const pushedDoc = WebCloud.webStateToCloudDoc(targetWebState);
+    assert.equal(pushedDoc.studyRecords.length, 1);
+    const reparsed = Models.parseStudyRecord(pushedDoc.studyRecords[0]);
+    assert.ok(reparsed && reparsed.questionResults.length === 1);
+    assert.deepEqual(reparsed.questionResults[0].question.answer, ['A']);
+    assert.deepEqual(reparsed.questionResults[0].userAnswer, ['A']);
+
+    // 校验 Web 练习快照包含鸿蒙 PracticeSessionCore.restoreSnapshot 必填字段
+    const sampleSession = {
+      sessionId: 'sess_interop_1',
+      revision: 'rev1',
+      title: '生理学',
+      scopeType: 'BANK',
+      scopeValue: 'bank_rec_1',
+      currentIndex: 0,
+      instantMode: true,
+      batchSize: 10,
+      sessionSeed: 42,
+      startedAt: 1700000100000,
+      lastActiveAt: 1700000200000,
+      keys: ['bank_rec_1#q_rec_1'],
+      banks: { 'bank_rec_1#q_rec_1': 'bank_rec_1' },
+      questions: [Adapter.harmonyQuestionToWeb(hqRec, 0)],
+      draftAnswers: {},
+      submittedMap: {
+        'bank_rec_1#q_rec_1': {
+          questionId: 'q_rec_1',
+          sourceBankId: 'bank_rec_1',
+          sourceBankName: '生理学',
+          userAnswer: ['A'],
+          correct: true,
+          score: 1,
+          fullScore: 1
+        }
+      }
+    };
+    const snapDoc = WebCloud.webSessionToCloudDoc(sampleSession);
+    assert.equal(snapDoc.sourceLabel, '生理学');
+    assert.equal(snapDoc.batchGroupSize, 10);
+    assert.equal(snapDoc.batchGroupStartIndex, 0);
+    assert.equal(snapDoc.optionShuffleSeed, 42);
+    assert.equal(snapDoc.results.id, 'draft');
+    assert.ok(Models.parseStudyRecord(snapDoc.results)?.questionResults.length === 1, '练习快照 results 必须可被鸿蒙 parseStudyRecord 解析');
+  }
+
+  // (g) 首页云同步按钮文案/状态机与时间格式化（对齐鸿蒙 Index.ets）
+  assert.equal(WebCloud.DEFAULT_CLOUD_URL, 'https://quiz.misaka.fan');
+  assert.equal(WebCloud.getCloudButtonLabel({ enabled: false, signedIn: false }), '开启同步');
+  assert.equal(WebCloud.getCloudButtonLabel({ enabled: true, signedIn: false }), '重新登录');
+  assert.equal(WebCloud.getCloudButtonLabel({ enabled: true, signedIn: true, busy: true }), '同步中');
+  assert.equal(WebCloud.getCloudButtonLabel({ enabled: true, signedIn: true, conflicts: 1 }), '处理冲突');
+  assert.equal(WebCloud.getCloudButtonLabel({ enabled: true, signedIn: true, failure: '网络失败' }), '重试');
+  assert.equal(WebCloud.getCloudButtonLabel({ enabled: true, signedIn: true, checkVisible: true, pending: 0 }), '✓ 同步');
+  assert.equal(WebCloud.getCloudButtonLabel({ enabled: true, signedIn: true, checkVisible: true, pending: 2 }), '同步');
+  assert.equal(WebCloud.getCloudButtonLabel({ enabled: true, signedIn: true }), '同步');
+  assert.equal(WebCloud.formatLastSyncTime(0), '尚未同步');
+  const nowSameDay = new Date(2026, 11, 24, 15, 30, 0).getTime();
+  const tsSameDay = new Date(2026, 11, 24, 9, 5, 0).getTime();
+  const tsOtherDay = new Date(2026, 11, 20, 8, 7, 0).getTime();
+  assert.equal(WebCloud.formatLastSyncTime(tsSameDay, nowSameDay), '上次 09:05');
+  assert.equal(WebCloud.formatLastSyncTime(tsOtherDay, nowSameDay), '12月20日 08:07');
+  assert.match(WebCloud.getCloudStatusText({ enabled: false }), /未开启/);
+  assert.match(WebCloud.getCloudStatusText({ enabled: true, signedIn: false, username: 'misaka', pending: 2 }), /同步已暂停.*misaka.*待同步 2 项/);
+  assert.match(WebCloud.getCloudStatusText({ enabled: true, signedIn: true, conflicts: 1 }), /有冲突待处理/);
+
+  console.log('[PASS] 4. Web↔鸿蒙双客户端云同步 V4 联调与首页按钮状态机对齐');
 }
 
 // =========================================================================

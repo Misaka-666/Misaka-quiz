@@ -2,6 +2,27 @@
 
 > 更新：2026-12-24。本文件记录当前任务。安卓和鸿蒙的阶段计划分别见 `docs/native/实施方案/` 和 `docs/harmony/实施方案/`。跨会话事实与决策见 `memory.md`。
 
+## 已完成：Web 全栈跨模块审查与 5 项云同步/互通缺陷修复（`v0.9.3-web`，2026-12-24）
+
+- [x] 全量静态跨模块导出/桥接审查（10 份 Web JS + `harmony-core.js` + `host.*` 契约）与人工端到端走读，定位并修复 5 项缺陷：
+  1. `web-cloud-sync-p6.js` 题图下载/缓存改用真实 `Storage.getAssetBytesBySha256` / `Storage.putAssetBytes` 并向 `applyCloudDocToWebState` 透传 `assetMetaByDataUrl`（填充 `sha256`，防止存储管理误判无主题图）；
+  2. `web-practice-exam-p3.js` 顺序进度键统一为鸿蒙规范大写 `BANK:` / `GROUP:`；
+  3. `web-cloud-sync-p6.js` `syncNow` 结束后若期间产生新 `pending` 且无错误/冲突自动补推；
+  4. `web-cloud-sync-p6.js` `onLeavePracticeView` 改为先立即落盘再持久化 `journal` 并抑制冗余回捕；
+  5. `web-cloud-sync-p6.js` `cloudSessionDocToWeb` 恢复批量练习时按 `submittedMap`/`batchSubmitted` 补齐 `submittedGroups`。
+- [x] 升版 `v0.9.3-web`，全部 11 份 Web JS `node --check`、跨模块静态审计 0 错误、Phase 1–10 全量回归与 Playwright 无头 Edge E2E 全通过。
+
+## 已完成：修复云同步游标落盘顺序与新增「重新拉取云端全量数据」（`v0.9.2-web`，2026-12-24）
+
+- [x] 修复 `apps/web/js/web-cloud-sync-p6.js` `io.save` 在 `applyCloudDocToWebState` 之前即持久化 `cloud_journal` 导致的游标超前缺陷：改为先应用云端数据并立即 `Storage.scheduleSave(webState, true)` 刷盘（抑制期间 `captureLocalChange` 冗余回捕），再持久化推进后的 `journal`。
+- [x] 在首页云同步管理弹窗与设置页新增「重新拉取云端全量数据」（`resyncFromCloud`），无损重置游标为 `0` 并拉回服务端全量题库与记录；升版 `v0.9.2-web` 并通过全部 10 套 Node 回归与 Playwright E2E 实测。
+
+## 已完成：Web 首页常驻云同步按钮与快捷弹窗 + 真实学习记录云同步修复（`v0.9.1-web`，2026-12-24）
+
+- [x] 对齐鸿蒙 `Index.ets` 的 `cloudButton()` / `cloudSettings()`：改造 `apps/web/js/web-cloud-sync-p6.js` 与 `apps/web/css/misaka-v2.css`，首页 `#home-cloud-bar-p6` 常驻显示云同步状态栏与操作按钮（「开启同步」/「重新登录」/「同步中」/「处理冲突」/「重试」/「✓ 同步」/「同步」），未绑定或有冲突时点击直接打开首页快捷弹窗（默认预填 `https://quiz.misaka.fan`），已登录时一键同步并支持点状态区或「管理」查看账号/设备号/冲突明细/退出登录；设置页同步卡片默认地址与合并确认提示同步更新。
+- [x] 修复真实云同步 `Cannot read properties of undefined (reading 'slice')`：在 `apps/web/js/web-state-adapter.js` 导出带确定性兜底时间戳与去重的 `webStateToHarmonyCollections` / `convertHarmonyRecordToWeb` / `convertHarmonyWrongToWeb`，`apps/web/js/web-cloud-sync-p6.js` 改为复用共享转换器（根治拉取鸿蒙 `StudyRecord` 访问不存在的 `qr.correctAnswer.slice()` 及推送构造错参导致的 `q.answer.slice()` 崩溃），并补齐 Web↔鸿蒙练习快照互认必填字段（`sourceLabel` / `batchGroupSize` / `batchGroupStartIndex` / `optionShuffleSeed` / `results`）。
+- [x] 升版 `v0.9.1-web`（`app.js` / `index.html` / `CHANGELOG.md` / `plan.md` / `memory.md`），扩充 `test/web-regression/phase6-theme-and-cloud.mjs` 真实鸿蒙学习记录与练习快照互转 + 状态机断言，全量 Node 回归与 Playwright 无头 Edge 实测验证。
+
 ## 已完成：Web 端完整追平鸿蒙 `v0.9.62-harmony`（统一升至 `v0.9.0-web`，2026-12-24）
 
 用户已确认：不拆中间小版本、统一升至 `v0.9.0-web`；维持不移植 `HandbookImport.ts`；全面采用鸿蒙离线 `LatexDisplayFormatter` 并停用遗留 MathJax 外部加载。未修改 `apps/harmony/`、`apps/android/`、`apps/sync/`。

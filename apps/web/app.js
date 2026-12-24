@@ -1,5 +1,5 @@
 (function(){
-const APP_VERSION='v0.9.0-web：完整追平鸿蒙 v0.9.62（5场暂存/改答/离线LaTeX/跨页AI/存储与诊断）';
+const APP_VERSION='v0.9.3-web：全面审查修复云同步题图缓存、顺序进度键与批量会话恢复';
 /* MISAKA_WEB_AI_PATCH_START — AI Prompts */
 const AI_REVIEW_SYSTEM_PROMPT=`
 你是 Misaka Quiz 的题库核对助手。你的任务是检查题目识别结果是否存在异常，而不是重新出题。

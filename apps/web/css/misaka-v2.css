@@ -1749,11 +1749,11 @@ body.exam-focus #exam-card.has-split-shell-p3 {
   border: 1px solid var(--line);
 }
 
-/* 首页云同步状态条 */
+/* 首页云同步按钮栏与快捷弹窗（对齐鸿蒙 Index.ets，全主题变量） */
 .cloud-status-bar-p6 {
-  margin: 0 0 12px;
+  margin: 0 0 14px;
   padding: 10px 14px;
-  border-radius: 14px;
+  border-radius: 16px;
   border: 1px solid var(--line);
   background: var(--card);
   color: var(--ink);
@@ -1764,6 +1764,10 @@ body.exam-focus #exam-card.has-split-shell-p3 {
   flex-wrap: wrap;
 }
 
+.cloud-status-bar-p6.is-connected {
+  border-color: var(--blue2);
+}
+
 .cloud-status-bar-p6.is-warn {
   border-color: var(--amber);
   background: var(--amber2);
@@ -1772,9 +1776,179 @@ body.exam-focus #exam-card.has-split-shell-p3 {
 .cloud-status-copy-p6 {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   flex-wrap: wrap;
   font-size: 13px;
+  min-width: 0;
+  flex: 1 1 240px;
+}
+
+.cloud-status-trigger-p6 {
+  border: 0;
+  background: transparent;
+  padding: 2px 4px;
+  margin: -2px -4px;
+  border-radius: 10px;
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+}
+
+.cloud-status-trigger-p6:hover {
+  background: var(--surface-muted);
+}
+
+.cloud-status-text-p6 {
+  color: var(--muted);
+  word-break: break-word;
+}
+
+.cloud-status-dot-p6 {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  flex: 0 0 auto;
+  background: var(--text-disabled);
+}
+
+.cloud-status-dot-p6.is-ok {
+  background: var(--green);
+}
+
+.cloud-status-dot-p6.is-busy {
+  background: var(--blue);
+}
+
+.cloud-status-dot-p6.is-warn {
+  background: var(--amber);
+}
+
+.cloud-bar-actions-p6 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.cloud-home-btn-p6 {
+  min-width: 88px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  font-weight: 700;
+}
+
+.cloud-home-btn-p6.is-ok {
+  background: var(--green) !important;
+  border-color: var(--green) !important;
+  color: var(--on-brand) !important;
+}
+
+.cloud-spinner-p6 {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 2px solid currentColor;
+  border-top-color: transparent;
+  display: inline-block;
+  animation: cloud-spin-p6 .75s linear infinite;
+}
+
+@keyframes cloud-spin-p6 {
+  to { transform: rotate(360deg); }
+}
+
+.cloud-modal-panel-p6 {
+  width: min(460px, 100%);
+}
+
+.cloud-modal-info-p6 {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  margin-bottom: 14px;
+}
+
+.cloud-modal-kv-p6 {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 13px;
+  word-break: break-all;
+}
+
+.cloud-modal-kv-p6 > span:first-child {
+  color: var(--muted);
+  flex: 0 0 auto;
+}
+
+.cloud-modal-conflict-p6 {
+  padding: 12px 14px;
+  border-radius: 14px;
+  border: 1px solid var(--amber);
+  background: var(--amber2);
+  margin-bottom: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.cloud-modal-conflict-p6 p {
+  margin: 0;
+  color: var(--ink);
+}
+
+.cloud-modal-btn-row-p6 {
+  display: flex;
+  gap: 10px;
+}
+
+.cloud-modal-btn-row-p6 > button {
+  flex: 1 1 0;
+}
+
+.cloud-modal-form-p6 {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.cloud-modal-form-p6 label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--ink);
+}
+
+.cloud-modal-form-p6 input {
+  width: 100%;
+  padding: 9px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  color: var(--ink);
+}
+
+.cloud-modal-error-p6 {
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--red);
+  background: var(--red2);
+  color: var(--red);
+  font-size: 13px;
+}
+
+.cloud-modal-full-btn-p6 {
+  width: 100%;
+  margin-top: 8px;
 }
 
 

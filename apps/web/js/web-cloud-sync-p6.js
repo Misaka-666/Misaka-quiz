@@ -22,6 +22,7 @@
   const KV_CLOUD_JOURNAL = 'cloud_journal';
   const KV_CLOUD_TOKEN_PREFIX = 'cloud_token_';
   const KV_PRE_CLOUD_BACKUP = 'pre_cloud_backup';
+  const DEFAULT_CLOUD_URL = 'https://quiz.misaka.fan';
   const SHA_RE = /^[a-f0-9]{64}$/;
   const PROD_HTTPS_RE = /^https:\/\/[a-zA-Z0-9.-]+(:[0-9]{1,5})?$/;
   const LOCAL_HTTP_RE = /^http:\/\/(127\.0\.0\.1|localhost)(:[0-9]{1,5})?$/i;
@@ -190,14 +191,20 @@
       const webQ = qIdx >= 0 ? session.questions[qIdx] : null;
       const hQ = qIdx >= 0 ? questions[qIdx] : null;
       const sourceBankId = String(r.sourceBankId || banks[k] || '');
+      const userAnswer = Array.isArray(r.userAnswer) ? r.userAnswer.slice() : [];
+      const userBlankAnswers = Array.isArray(r.userBlankAnswers) ? r.userBlankAnswers.slice() : [];
+      const correctAns = Array.isArray(r.correctAnswer)
+        ? r.correctAnswer.slice()
+        : (webQ && Array.isArray(webQ.answer) ? webQ.answer.slice() : []);
       const row = {
         questionId: String(r.questionId || (webQ && webQ.id) || (k.includes('#') ? k.split('#').slice(1).join('#') : k)),
-        question: hQ || (webQ ? Models.questionToJson(Adapter.webQuestionToHarmony(webQ, 0)) : undefined),
+        question: hQ || Models.questionToJson(Adapter.webQuestionToHarmony(webQ || {}, 0)),
         sourceBankId,
-        sourceBankName: String(r.sourceBankName || session.title || ''),
-        userAnswer: Array.isArray(r.userAnswer) ? r.userAnswer.slice() : [],
-        userBlankAnswers: Array.isArray(r.userBlankAnswers) ? r.userBlankAnswers.slice() : [],
-        correctAnswer: Array.isArray(r.correctAnswer) ? r.correctAnswer.slice() : (webQ && Array.isArray(webQ.answer) ? webQ.answer.slice() : []),
+        sourceBankName: String(r.sourceBankName || session.sourceLabel || session.title || ''),
+        userAnswer,
+        userBlankAnswers,
+        answerText: String(r.answerText || correctAns.join(' / ')),
+        correctAnswer: correctAns,
         correct: !!r.correct,
         autoScored: r.autoScored !== false,
         revealed: !!r.revealed,
@@ -233,6 +240,13 @@
     const correct = questionResults.filter(r => r.correct).length;
     const clampedIdx = Math.max(0, Math.min(questions.length - 1, Math.floor(Number(session.currentIndex ?? session.index ?? 0) || 0)));
     const mode = session.mode === 'batch_review' || session.instantMode === false ? 'batch_review' : 'instant_feedback';
+    const batchGroupSize = Math.max(1, Number(session.batchGroupSize || session.batchSize || 10));
+    const batchGroupStartIndex = mode === 'batch_review'
+      ? Math.max(0, Math.min(clampedIdx, Math.floor(clampedIdx / batchGroupSize) * batchGroupSize))
+      : 0;
+    const optionShuffleSeed = Number(session.optionShuffleSeed ?? session.sessionSeed ?? 1);
+    const sourceLabel = String(session.sourceLabel || session.title || '练习');
+    const scopeName = String(session.scopeName || session.scopeValue || '');
     const lastActiveAt = toMillis(session.lastActiveAt, 0) || toMillis(session.startedAt, 0) || Date.now();
     return {
       version: 1,
@@ -242,14 +256,22 @@
       index: clampedIdx,
       currentIndex: clampedIdx,
       instantMode: mode === 'instant_feedback',
-      title: String(session.title || '刷题练习'),
+      title: sourceLabel,
+      sourceLabel,
       scopeType: String(session.scopeType || 'BANK'),
-      scopeValue: String(session.scopeValue || ''),
+      scopeName,
+      scopeValue: scopeName,
       sequentialBankId: String(session.sequentialBankId || ''),
-      batchSize: Math.max(1, Number(session.batchSize || 5)),
+      sequentialStartIndex: Number.isFinite(Number(session.sequentialStartIndex)) ? Number(session.sequentialStartIndex) : -1,
+      sequentialNextIndex: Number.isFinite(Number(session.sequentialNextIndex)) ? Number(session.sequentialNextIndex) : -1,
+      batchSubmitted: !!session.batchSubmitted,
+      batchGroupSize,
+      batchGroupStartIndex,
+      batchSize: batchGroupSize,
       reciteMode: !!session.reciteMode,
       shuffleEnabled: !!session.shuffleEnabled,
-      sessionSeed: Number(session.sessionSeed || 1),
+      optionShuffleSeed,
+      sessionSeed: optionShuffleSeed,
       transferred: !!session.transferred,
       elapsedMs: Number(session.elapsedMs || 0),
       startedAt: Number(session.startedAt || 0),
@@ -261,8 +283,15 @@
       drafts,
       resultKeys,
       results: {
-        answered,
+        id: 'draft',
+        bankName: '',
+        source: '',
+        title: '',
+        total: 0,
         correct,
+        timestamp: 0,
+        autoSubmitted: false,
+        answered,
         wrong: Math.max(0, answered - correct),
         questionResults
       }
@@ -296,7 +325,7 @@
       const uAns = Array.isArray(r.userAnswer) ? r.userAnswer.slice() : [];
       const uBlanks = Array.isArray(r.userBlankAnswers) ? r.userBlankAnswers.slice() : [];
       const entry = {
-        questionId: String(r.questionId || ''),
+        questionId: String(r.questionId || (r.question && r.question.id) || ''),
         sourceBankId: String(r.sourceBankId || banks[k] || ''),
         sourceBankName: String(r.sourceBankName || ''),
         userAnswer: uAns,
@@ -305,8 +334,8 @@
         autoScored: r.autoScored !== false,
         revealed: !!r.revealed,
         selfGraded: !!r.selfGraded,
-        score: Number(r.score || 0),
-        fullScore: Number(r.fullScore || 1)
+        score: Number(r.earnedScore ?? r.score ?? 0),
+        fullScore: Number(r.maxScore ?? r.fullScore ?? 1)
       };
       if (r.practiceEdit && typeof r.practiceEdit === 'object') {
         const before = r.practiceEdit.before === false || r.practiceEdit.before === null
@@ -329,20 +358,42 @@
     const instantMode = snap.mode !== undefined ? snap.mode !== 'batch_review' : snap.instantMode !== false;
     const startedAt = Number(snap.startedAt || 0);
     const lastActiveAt = toMillis(snap.lastActiveAt, 0) || (startedAt > 0 ? startedAt : 0);
+    const batchSize = Math.max(1, Number(snap.batchGroupSize || snap.batchSize || 5));
+    const submittedGroups = {};
+    if (!instantMode) {
+      for (let i = 0; i < keys.length; i++) {
+        if (submittedMap[keys[i]]) {
+          submittedGroups[Math.floor(i / batchSize)] = true;
+        }
+      }
+      if (snap.batchSubmitted) {
+        submittedGroups[Math.floor(clampedIdx / batchSize)] = true;
+      }
+    }
+    const seed = Number(snap.optionShuffleSeed ?? snap.sessionSeed ?? 1);
+    const label = String(snap.sourceLabel || snap.title || '云端练习');
+    const scopeName = String(snap.scopeName || snap.scopeValue || '');
     return {
       version: 1,
       sessionId: String(snap.sessionId),
       revision: String(snap.revision || '1'),
-      title: String(snap.title || '云端练习'),
+      title: label,
+      sourceLabel: label,
       scopeType: String(snap.scopeType || 'BANK'),
-      scopeValue: String(snap.scopeValue || ''),
+      scopeName,
+      scopeValue: scopeName,
       sequentialBankId: String(snap.sequentialBankId || ''),
+      sequentialStartIndex: Number.isFinite(Number(snap.sequentialStartIndex)) ? Number(snap.sequentialStartIndex) : -1,
+      sequentialNextIndex: Number.isFinite(Number(snap.sequentialNextIndex)) ? Number(snap.sequentialNextIndex) : -1,
       currentIndex: clampedIdx,
       instantMode,
-      batchSize: Math.max(1, Number(snap.batchSize || 5)),
+      batchSubmitted: !!snap.batchSubmitted,
+      batchSize,
+      batchGroupSize: batchSize,
       reciteMode: !!snap.reciteMode,
       shuffleEnabled: !!snap.shuffleEnabled,
-      sessionSeed: Number(snap.sessionSeed || 1),
+      sessionSeed: seed,
+      optionShuffleSeed: seed,
       transferred: !!snap.transferred,
       elapsedMs: Number(snap.elapsedMs || 0),
       startedAt: startedAt || Date.now(),
@@ -353,109 +404,39 @@
       questions,
       draftAnswers,
       submittedMap,
-      submittedGroups: {},
-      batchSubmittedGroups: {}
+      submittedGroups,
+      batchSubmittedGroups: { ...submittedGroups }
     };
   }
 
   function webStateToCloudDoc(webState) {
     Adapter.ensureExtendedState(webState);
-    const banks = (webState.banks || []).map(b => Models.bankToJson(Adapter.webBankToHarmony(b)));
-    const bankById = new Map((webState.banks || []).map(b => [b.id, b]));
+    // 复用 web-state-adapter.js 的权威双向映射（传 deterministic fallbackNow=1 避免误判改动）
+    const collections = Adapter.webStateToHarmonyCollections(webState, Adapter.webQuestionToHarmony, 1);
+    const banks = collections.banks.map(b => Models.bankToJson(b));
+    const wrongBook = collections.wrongBook.map(e => Models.wrongEntryToJson(e));
+    const favoriteQuestions = collections.favorites.map(e => Models.favoriteEntryToJson(e));
+    const studyRecords = collections.records.map(r => Models.studyRecordToJson(r));
 
-    const wrongBook = [];
-    for (const bid of Object.keys(webState.wrongBook || {})) {
-      const bank = bankById.get(bid);
-      if (!bank) continue;
-      const qById = new Map((bank.questions || []).map(q => [q.id, q]));
-      for (const raw of (webState.wrongBook[bid] || [])) {
-        if (!raw || !raw.id) continue;
-        const q = qById.get(raw.id) || raw.nativeQuestion;
-        if (!q) continue;
-        const hq = Adapter.webQuestionToHarmony(q);
-        const ts = toMillis(raw.timestamp, 0) || toMillis(raw.lastWrongAt, 1);
-        const entry = new Models.WrongQuestionEntry(
-          bid,
-          bank.name || '',
-          hq,
-          Array.isArray(raw.lastAnswer) ? raw.lastAnswer.slice() : [],
-          String(raw.source || 'web'),
-          ts
-        );
-        entry.wrongCount = Math.max(0, Number(raw.wrongCount ?? 1));
-        entry.rightCount = Math.max(0, Number(raw.rightCount ?? 0));
-        entry.reviewRightCount = Math.max(0, Number(raw.reviewRightCount ?? 0));
-        entry.streakCorrectCount = Math.max(0, Number(raw.streakCorrectCount ?? 0));
-        entry.lastWrongAt = toMillis(raw.lastWrongAt, ts);
-        entry.lastCorrectAt = toMillis(raw.lastCorrectAt, 0) || null;
-        entry.lastReviewedAt = toMillis(raw.lastReviewedAt, 0) || null;
-        entry.nextReviewAt = toMillis(raw.nextReviewAt, 0) || null;
-        entry.reviewLevel = Math.max(0, Number(raw.reviewLevel ?? 0));
-        entry.status = Models.normalizeWrongStatus(String(raw.status || '未掌握'));
-        wrongBook.push(Models.wrongEntryToJson(entry));
-      }
+    const seenSlash = new Set();
+    const slashedQuestions = [];
+    for (const s of (webState.slashedQuestions || [])) {
+      if (!s || !s.bankId || !s.questionKey) continue;
+      const sk = `${s.bankId}#${s.questionKey}`;
+      if (seenSlash.has(sk)) continue;
+      seenSlash.add(sk);
+      slashedQuestions.push(Models.slashedEntryToJson(new Models.SlashedQuestionEntry(String(s.bankId), String(s.questionKey), Number(s.slashedAt || 1))));
     }
 
-    const favoriteQuestions = [];
-    for (const bid of Object.keys(webState.favorites || {})) {
-      const bank = bankById.get(bid);
-      if (!bank) continue;
-      const qById = new Map((bank.questions || []).map(q => [q.id, q]));
-      const metaMap = (webState.crossPlatformMeta && webState.crossPlatformMeta.favoriteQuestions && webState.crossPlatformMeta.favoriteQuestions[bid]) || {};
-      const seen = new Set();
-      for (const qid of (webState.favorites[bid] || [])) {
-        if (!qid || seen.has(qid)) continue;
-        const q = qById.get(qid) || (metaMap[qid] && metaMap[qid].question);
-        if (!q) continue;
-        seen.add(qid);
-        const entry = new Models.FavoriteQuestionEntry(
-          bid,
-          bank.name || '',
-          Adapter.webQuestionToHarmony(q),
-          toMillis(metaMap[qid] && metaMap[qid].favoritedAt, 1)
-        );
-        favoriteQuestions.push(Models.favoriteEntryToJson(entry));
-      }
+    const seenNote = new Set();
+    const pendingNotes = [];
+    for (const n of (webState.pendingNotes || [])) {
+      if (!n || !n.bankId || !n.questionId) continue;
+      const nk = `${n.bankId}#${n.questionId}`;
+      if (seenNote.has(nk)) continue;
+      seenNote.add(nk);
+      pendingNotes.push({ bankId: String(n.bankId), questionId: String(n.questionId), addedAt: Number(n.addedAt || 1) });
     }
-
-    const slashedQuestions = (webState.slashedQuestions || [])
-      .filter(s => s && s.bankId && s.questionKey)
-      .map(s => Models.slashedEntryToJson(new Models.SlashedQuestionEntry(s.bankId, s.questionKey, Number(s.slashedAt || 1))));
-
-    const pendingNotes = (webState.pendingNotes || [])
-      .filter(n => n && n.bankId && n.questionId)
-      .map(n => ({ bankId: String(n.bankId), questionId: String(n.questionId), addedAt: Number(n.addedAt || 1) }));
-
-    const studyRecords = (webState.records || []).filter(r => r && r.id).map(r => {
-      const hr = new Models.StudyRecord(
-        String(r.id),
-        String(r.mode === '考试' ? 'EXAM' : (r.mode === '练习' ? 'PRACTICE' : (r.mode || 'PRACTICE'))),
-        String(r.bankId || ''),
-        String(r.bankName || ''),
-        toMillis(r.date, 1)
-      );
-      hr.totalQuestions = Number(r.total || 0);
-      hr.answeredCount = Number(r.answered || 0);
-      hr.correctCount = Number(r.correct || 0);
-      hr.wrongCount = Number(r.wrong || 0);
-      hr.accuracy = Number(r.accuracy || 0);
-      hr.score = Number(r.score || 0);
-      hr.totalScore = Number(r.totalScore || 0);
-      hr.durationSeconds = Number(r.duration || 0);
-      hr.questionResults = (Array.isArray(r.details) ? r.details : []).map(d => {
-        const qr = new Models.StudyQuestionResult(
-          String(d.questionId || ''),
-          String(d.question || ''),
-          Array.isArray(d.chosen) ? d.chosen.slice() : (Array.isArray(d.userAnswer) ? d.userAnswer.slice() : []),
-          Array.isArray(d.answer) ? d.answer.slice() : [],
-          !!d.correct,
-          Number(d.score || 0),
-          Number(d.fullScore || 1)
-        );
-        return qr;
-      });
-      return Models.studyRecordToJson(hr);
-    });
 
     const savedPractices = (webState.savedPractices || [])
       .map(s => {
@@ -485,14 +466,14 @@
     };
   }
 
-  function applyCloudDocToWebState(webState, cloudDoc) {
+  function applyCloudDocToWebState(webState, cloudDoc, assetMetaByDataUrl = null) {
     Adapter.ensureExtendedState(webState);
     if (!cloudDoc || typeof cloudDoc !== 'object') return webState;
 
     const banks = [];
     for (const rawB of (Array.isArray(cloudDoc.banks) ? cloudDoc.banks : [])) {
       const hb = Models.parseBank(rawB);
-      if (hb) banks.push(Adapter.harmonyBankToWeb(hb));
+      if (hb) banks.push(Adapter.harmonyBankToWeb(hb, assetMetaByDataUrl));
     }
 
     const wrongBook = {};
@@ -500,23 +481,9 @@
       const hw = Models.parseWrongEntry(rawW);
       if (!hw || !hw.bankId || !hw.question || !hw.question.id) continue;
       if (!wrongBook[hw.bankId]) wrongBook[hw.bankId] = [];
-      wrongBook[hw.bankId].push({
-        id: hw.question.id,
-        wrongCount: hw.wrongCount,
-        rightCount: hw.rightCount,
-        reviewRightCount: hw.reviewRightCount,
-        streakCorrectCount: hw.streakCorrectCount,
-        status: hw.status,
-        lastAnswer: hw.lastAnswer.slice(),
-        source: hw.source,
-        timestamp: hw.timestamp,
-        lastWrongAt: hw.lastWrongAt ? new Date(hw.lastWrongAt).toISOString() : '',
-        lastCorrectAt: hw.lastCorrectAt ? new Date(hw.lastCorrectAt).toISOString() : '',
-        lastReviewedAt: hw.lastReviewedAt ? new Date(hw.lastReviewedAt).toISOString() : '',
-        nextReviewAt: hw.nextReviewAt ? new Date(hw.nextReviewAt).toISOString() : '',
-        reviewLevel: hw.reviewLevel,
-        nativeQuestion: Adapter.harmonyQuestionToWeb(hw.question, 0)
-      });
+      const converted = Adapter.convertHarmonyWrongToWeb(hw, assetMetaByDataUrl);
+      converted.bankId = hw.bankId;
+      wrongBook[hw.bankId].push(converted);
     }
 
     const favorites = {};
@@ -529,7 +496,7 @@
       if (!favMeta[hf.bankId]) favMeta[hf.bankId] = {};
       favMeta[hf.bankId][hf.question.id] = {
         favoritedAt: hf.favoritedAt || 1,
-        question: Adapter.harmonyQuestionToWeb(hf.question, 0)
+        question: Adapter.harmonyQuestionToWeb(hf.question, 0, assetMetaByDataUrl)
       };
     }
 
@@ -547,31 +514,7 @@
     for (const rawR of (Array.isArray(cloudDoc.studyRecords) ? cloudDoc.studyRecords : [])) {
       const hr = Models.parseStudyRecord(rawR);
       if (!hr) continue;
-      records.push({
-        id: hr.id,
-        mode: hr.mode === 'EXAM' ? '考试' : (hr.mode === 'PRACTICE' ? '练习' : hr.mode),
-        bankId: hr.bankId,
-        bankName: hr.bankName,
-        total: hr.totalQuestions,
-        answered: hr.answeredCount,
-        correct: hr.correctCount,
-        wrong: hr.wrongCount,
-        accuracy: hr.accuracy,
-        score: hr.score,
-        totalScore: hr.totalScore,
-        duration: hr.durationSeconds,
-        date: hr.timestamp ? new Date(hr.timestamp).toISOString() : new Date().toISOString(),
-        details: (hr.questionResults || []).map(qr => ({
-          questionId: qr.questionId,
-          question: qr.question,
-          chosen: qr.userAnswer.slice(),
-          userAnswer: qr.userAnswer.slice(),
-          answer: qr.correctAnswer.slice(),
-          correct: qr.correct,
-          score: qr.score,
-          fullScore: qr.fullScore
-        }))
-      });
+      records.push(Adapter.convertHarmonyRecordToWeb(hr, assetMetaByDataUrl));
     }
 
     webState.banks = banks;
@@ -643,6 +586,7 @@
       this.customFetch = typeof fetchImpl === 'function' ? fetchImpl : null;
       this.active = true;
       this.uploadCache = new Map(); // localPath -> sha256
+      this.assetMetaByDataUrl = new Map(); // dataUrl -> { sha256, sizeBytes }
     }
 
     stop(remove = false) {
@@ -729,9 +673,6 @@
       let bytes = null;
       if (localPath.startsWith('data:')) {
         bytes = dataUrlToUint8(localPath);
-      } else if (Storage && typeof Storage.getAsset === 'function') {
-        const rec = await Storage.getAsset(localPath);
-        if (rec && rec.bytes) bytes = rec.bytes instanceof Uint8Array ? rec.bytes : new Uint8Array(rec.bytes);
       }
       if (!bytes || !bytes.length) return localPath;
       if (bytes.length > PracticeData.MAX_ASSET_BYTES) throw new Error('单张题图超过大小限制');
@@ -746,11 +687,13 @@
 
     async downloadImage(name) {
       if (!SHA_RE.test(name)) return name;
-      if (Storage && typeof Storage.getAssetBySha256 === 'function') {
-        const existing = await Storage.getAssetBySha256(name);
-        if (existing && existing.bytes) {
-          const b = existing.bytes instanceof Uint8Array ? existing.bytes : new Uint8Array(existing.bytes);
-          return existing.dataUrl || uint8ToDataUrl(b, existing.mime || detectImageMime(b));
+      if (Storage && typeof Storage.getAssetBytesBySha256 === 'function') {
+        const cachedBytes = await Storage.getAssetBytesBySha256(name);
+        if (cachedBytes && cachedBytes.length > 0) {
+          const mime = detectImageMime(cachedBytes);
+          const dataUrl = uint8ToDataUrl(cachedBytes, mime);
+          this.assetMetaByDataUrl.set(dataUrl, { sha256: name, sizeBytes: cachedBytes.byteLength });
+          return dataUrl;
         }
       }
       const resp = await this.request('GET', 'images/' + name);
@@ -760,10 +703,12 @@
         throw new Error('题图校验失败');
       }
       const mime = detectImageMime(bytes);
-      const dataUrl = uint8ToDataUrl(bytes, mime);
-      if (Storage && typeof Storage.putAsset === 'function') {
-        await Storage.putAsset({ id: 'cloud_' + name, sha256: name, mime, bytes, dataUrl }).catch(() => {});
+      let dataUrl = uint8ToDataUrl(bytes, mime);
+      if (Storage && typeof Storage.putAssetBytes === 'function') {
+        const stored = await Storage.putAssetBytes(bytes, mime, 'cloud_' + name).catch(() => null);
+        if (stored && stored.dataUrl) dataUrl = stored.dataUrl;
       }
+      this.assetMetaByDataUrl.set(dataUrl, { sha256: name, sizeBytes: bytes.byteLength });
       return dataUrl;
     }
 
@@ -811,7 +756,15 @@
   let syncStatus = { busy: false, expired: false, message: '', failure: '' };
   let retryTimer = null;
   let captureTimer = null;
+  let checkTimer = null;
+  let checkVisible = false;
+  let modalOpen = false;
+  let modalError = '';
+  let modalDraftUrl = '';
+  let modalDraftUser = '';
+  let suppressCapture = false;
   let onlineBound = false;
+  let escBound = false;
 
   function serializeJournal(j) {
     return JSON.parse(JSON.stringify(j || new CloudCodec.Journal()));
@@ -848,22 +801,56 @@
     return queue ? queue.journal : new CloudCodec.Journal();
   }
 
+  function isEnabled() {
+    const j = getJournal();
+    return !!(j && j.url);
+  }
+
+  function pendingCount() {
+    const j = getJournal();
+    return (j.pending ? j.pending.length : 0) + (j.sending ? j.sending.length : 0);
+  }
+
   function isSignedIn() {
     const j = getJournal();
     return !syncStatus.expired && !!j.userId && !!j.device;
+  }
+
+  function flashSyncSuccess() {
+    if (typeof document === 'undefined') return;
+    clearTimeout(checkTimer);
+    checkVisible = true;
+    checkTimer = setTimeout(() => {
+      checkVisible = false;
+      renderHomeCloudBar();
+    }, 1800);
   }
 
   function attachQueue(webState, journal, trans, initial = false) {
     const doc = webStateToCloudDoc(webState);
     const io = {
       save(data, j, apply) {
-        persistJournalAsync(j);
         if (apply) {
-          applyCloudDocToWebState(webState, data);
-          if (host) {
-            host.saveSilent();
-            host.renderAll();
+          // 必须先将云端数据应用并立即刷盘到主状态，再持久化推进后的游标，
+          // 防止异常或刷新窗口导致 cursor 超前而跳过未落盘的云端题库。
+          applyCloudDocToWebState(webState, data, trans ? trans.assetMetaByDataUrl : null);
+          suppressCapture = true;
+          try {
+            if (Storage && typeof Storage.scheduleSave === 'function' && Storage.isReady()) {
+              Storage.scheduleSave(webState, true);
+            } else if (host) {
+              host.saveSilent();
+            }
+          } finally {
+            suppressCapture = false;
           }
+          persistJournalAsync(j);
+          if (host) {
+            suppressCapture = true;
+            try { host.renderAll(); } finally { suppressCapture = false; }
+          }
+        } else {
+          persistJournalAsync(j);
         }
         return true;
       },
@@ -905,12 +892,22 @@
       j.parked = j.parked.filter(k => k !== curParkKey);
       state.practiceSession = state.deferredPracticeSession;
       state.deferredPracticeSession = null;
+      suppressCapture = true;
+      try {
+        if (Storage && typeof Storage.scheduleSave === 'function' && Storage.isReady()) {
+          Storage.scheduleSave(state, true);
+        } else {
+          host.saveSilent();
+        }
+      } finally {
+        suppressCapture = false;
+      }
       persistJournalAsync(j);
-      host.saveSilent();
       if (queue) {
         try { queue.capture(webStateToCloudDoc(state)); } catch (_) {}
       }
-      host.renderAll();
+      suppressCapture = true;
+      try { host.renderAll(); } finally { suppressCapture = false; }
     } else {
       state.deferredPracticeSession = null;
       host.saveSilent();
@@ -1013,6 +1010,7 @@
       const changed = await queue.run();
       syncStatus.message = '';
       syncStatus.failure = '';
+      flashSyncSuccess();
       if (op) { try { DiagnosticsMod.diagnostics.end(op, changed ? '完成' : '无需更新'); } catch (_) {} }
       if (manual && host) host.toast(changed ? '云同步完成，已更新最新进度。' : '云端已是最新状态。', 'ok');
       return changed;
@@ -1034,11 +1032,28 @@
       syncStatus.busy = false;
       syncStatus.message = '';
       renderCloudUi();
+      // 同步期间若产生新的待发修改且本次未失败/无冲突，自动补推一次避免滞留
+      if (!syncStatus.failure && isSignedIn() && pendingCount() > 0 && !(getJournal().conflicts || []).length) {
+        setTimeout(() => {
+          if (!syncStatus.busy && isSignedIn() && pendingCount() > 0) syncNow(false);
+        }, 120);
+      }
     }
   }
 
+  async function resyncFromCloud() {
+    if (!queue || !isSignedIn()) return false;
+    if (syncStatus.busy) throw new Error('正在同步中，请稍候');
+    if ((queue.journal.conflicts || []).length > 0) {
+      throw new Error('请先处理当前同步冲突，再重新拉取云端数据');
+    }
+    queue.journal.cursor = 0;
+    persistJournalAsync(queue.journal);
+    return syncNow(true);
+  }
+
   function captureLocalChange() {
-    if (!host || !queue) return;
+    if (!host || !queue || suppressCapture) return;
     clearTimeout(captureTimer);
     captureTimer = setTimeout(() => {
       if (!queue || !host) return;
@@ -1079,7 +1094,7 @@
   }
 
   // =========================================================================
-  // 5. UI：首页「云同步状态条」+ 设置页「私人云同步 V4」管理卡片
+  // 5. UI：首页「云同步按钮与快捷弹窗」（对齐鸿蒙 Index.ets）+ 设置页管理卡片
   // =========================================================================
 
   function $(sel, root) { return (root || document).querySelector(sel); }
@@ -1088,9 +1103,296 @@
     return String(s ?? '').replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
   }
 
-  function fmtTs(ms) {
+  function formatLastSyncTime(ms, nowMs = Date.now()) {
     if (!ms) return '尚未同步';
-    try { return new Date(ms).toLocaleTimeString('zh-CN', { hour12: false }); } catch (_) { return String(ms); }
+    const d = new Date(ms);
+    if (Number.isNaN(d.getTime())) return String(ms);
+    const clock = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+    const now = new Date(nowMs);
+    return d.toDateString() === now.toDateString()
+      ? `上次 ${clock}`
+      : `${d.getMonth() + 1}月${d.getDate()}日 ${clock}`;
+  }
+
+  function getCloudButtonLabel(stateOverride = null) {
+    const enabled = stateOverride ? !!stateOverride.enabled : isEnabled();
+    const signed = stateOverride ? !!stateOverride.signedIn : isSignedIn();
+    const busy = stateOverride ? !!stateOverride.busy : !!syncStatus.busy;
+    const conflicts = stateOverride ? Number(stateOverride.conflicts || 0) : ((getJournal().conflicts || []).length);
+    const failure = stateOverride ? String(stateOverride.failure || '') : String(syncStatus.failure || '');
+    const pending = stateOverride ? Number(stateOverride.pending || 0) : pendingCount();
+    const okFlash = stateOverride ? !!stateOverride.checkVisible : checkVisible;
+    if (!enabled) return '开启同步';
+    if (!signed) return '重新登录';
+    if (busy) return '同步中';
+    if (conflicts > 0) return '处理冲突';
+    if (failure) return '重试';
+    return okFlash && pending === 0 ? '✓ 同步' : '同步';
+  }
+
+  function getCloudStatusText(stateOverride = null) {
+    const j = getJournal();
+    const enabled = stateOverride ? !!stateOverride.enabled : isEnabled();
+    const signed = stateOverride ? !!stateOverride.signedIn : isSignedIn();
+    const busy = stateOverride ? !!stateOverride.busy : !!syncStatus.busy;
+    const message = stateOverride ? String(stateOverride.message || '') : String(syncStatus.message || '');
+    const conflicts = stateOverride ? Number(stateOverride.conflicts || 0) : ((j.conflicts || []).length);
+    const failure = stateOverride ? String(stateOverride.failure || '') : String(syncStatus.failure || '');
+    const pending = stateOverride ? Number(stateOverride.pending || 0) : pendingCount();
+    const username = stateOverride ? String(stateOverride.username || '') : String(j.username || '');
+    const last = stateOverride ? Number(stateOverride.last || 0) : Number(j.last || 0);
+    if (!enabled) return '未开启 · 与鸿蒙端互通题库、笔记与练习进度';
+    if (busy) return message || '正在同步...';
+    if (!signed) return `同步已暂停${username ? `（${username}）` : ''}${pending ? ` · 待同步 ${pending} 项` : ''}`;
+    if (conflicts > 0) return `有冲突待处理（${conflicts} 项）`;
+    if (failure) return failure;
+    if (pending > 0) return `待同步（${pending} 项）`;
+    return `${username ? `${username} · ` : ''}${formatLastSyncTime(last)}`;
+  }
+
+  function getConflictName() {
+    const j = getJournal();
+    const c = j.conflicts && j.conflicts[0];
+    if (!c) return '';
+    const key = String(c.Key || '');
+    const banks = (host && host.getState() && Array.isArray(host.getState().banks)) ? host.getState().banks : [];
+    if (key.startsWith('note:') || key.startsWith('wrong:')) {
+      const ids = key.split(':');
+      const bankId = decodeURIComponent(ids[1] || '');
+      const qId = decodeURIComponent(ids[2] || '');
+      const bank = banks.find(b => b && b.id === bankId);
+      const q = bank && Array.isArray(bank.questions) ? bank.questions.find(item => item && item.id === qId) : null;
+      const snippet = q && q.question ? String(q.question).slice(0, 32) : '';
+      if (key.startsWith('wrong:')) {
+        return `错题「${(bank && bank.name) || '原题库'}」${snippet}${c.Value === null ? '（云端已移除）' : '（两端记录不同）'}`;
+      }
+      return `待做笔记「${(bank && bank.name) || '原题库'}」${snippet}${c.Value === null ? '（云端已移出）' : '（本机已移出）'}`;
+    }
+    const rawName = (c.Value && (c.Value.name || c.Value.title)) || decodeURIComponent((key.split(':')[1]) || key);
+    return `${String(rawName)}${c.Value === null ? '（云端已删除）' : '（两端有不同版本）'}`;
+  }
+
+  function buildMergeConfirmMessage(username) {
+    const s = host ? host.getState() : null;
+    const bankCnt = s && Array.isArray(s.banks) ? s.banks.length : 0;
+    const qCnt = s && Array.isArray(s.banks)
+      ? s.banks.reduce((sum, b) => sum + ((b && Array.isArray(b.questions)) ? b.questions.length : 0), 0)
+      : 0;
+    const recCnt = s && Array.isArray(s.records) ? s.records.length : 0;
+    return `账号：${username}\n本机题库：${bankCnt} 个\n本机题目：${qCnt} 道\n学习记录：${recCnt} 条\n\n将本机数据与该账号的云端数据合并（合并前自动保留本地备份），是否继续？`;
+  }
+
+  function findRemotePracticeSession() {
+    if (!host) return null;
+    const j = getJournal();
+    const state = host.getState();
+    const activeId = state.practiceSession && Array.isArray(state.practiceSession.questions) && state.practiceSession.questions.length > 0
+      ? String(state.practiceSession.sessionId || '')
+      : '';
+    for (const id of (Array.isArray(j.remote) ? j.remote : [])) {
+      if (!id || id === activeId) continue;
+      if (Array.isArray(state.savedPractices)) {
+        const hit = state.savedPractices.find(s => s && s.sessionId === id && Array.isArray(s.questions) && s.questions.length > 0);
+        if (hit) return hit;
+      }
+    }
+    return null;
+  }
+
+  function ensureCloudModalRoot() {
+    let root = $('#misaka-v2-modal-root');
+    if (!root) {
+      root = document.createElement('div');
+      root.id = 'misaka-v2-modal-root';
+      root.className = 'misaka-v2-modal-backdrop is-hidden';
+      root.setAttribute('aria-hidden', 'true');
+      document.body.appendChild(root);
+    }
+    if (!root.dataset.cloudBackdropBound) {
+      root.dataset.cloudBackdropBound = '1';
+      root.addEventListener('click', (e) => {
+        if (e.target === root && root.dataset.modalOwner === 'cloud-p6') {
+          closeCloudModal();
+        }
+      });
+    }
+    return root;
+  }
+
+  function closeCloudModal() {
+    modalOpen = false;
+    modalError = '';
+    if (typeof document === 'undefined') return;
+    const root = $('#misaka-v2-modal-root');
+    if (!root || root.dataset.modalOwner !== 'cloud-p6') return;
+    root.classList.add('is-hidden');
+    root.setAttribute('aria-hidden', 'true');
+    root.innerHTML = '';
+    delete root.dataset.modalOwner;
+  }
+
+  function openCloudModal() {
+    if (typeof document === 'undefined') return;
+    const j = getJournal();
+    modalError = '';
+    modalDraftUrl = j.url || modalDraftUrl || DEFAULT_CLOUD_URL;
+    modalDraftUser = j.username || modalDraftUser || '';
+    modalOpen = true;
+    renderCloudModal(true);
+  }
+
+  function renderCloudModal(force = false) {
+    if (!modalOpen || typeof document === 'undefined') return;
+    const root = ensureCloudModalRoot();
+    if (!force && root.dataset.modalOwner !== 'cloud-p6') {
+      modalOpen = false;
+      return;
+    }
+    // 未登录且用户正在表单内输入时，避免后台状态刷新清空已输入密码
+    const signed = isSignedIn();
+    if (!force && !signed && !syncStatus.busy && root.contains(document.activeElement) &&
+      document.activeElement && /^(INPUT|TEXTAREA)$/.test(document.activeElement.tagName)) {
+      return;
+    }
+
+    const j = getJournal();
+    const enabled = isEnabled();
+    const pendingCnt = pendingCount();
+    const conflictCnt = j.conflicts ? j.conflicts.length : 0;
+    const detailStatus = syncStatus.busy
+      ? (syncStatus.message || '正在同步...')
+      : (syncStatus.failure || (conflictCnt > 0 ? '有冲突待处理' : (pendingCnt > 0 ? `待同步（${pendingCnt} 项）` : formatLastSyncTime(j.last))));
+    const lastText = formatLastSyncTime(j.last);
+
+    let bodyHtml = '';
+    if (signed) {
+      bodyHtml = `
+        <div class="cloud-modal-info-p6">
+          <div class="cloud-modal-kv-p6"><span>账号</span><b>${escHtml(j.username || '—')}</b></div>
+          <div class="cloud-modal-kv-p6"><span>服务器</span><span>${escHtml(j.url || '—')}</span></div>
+          <div class="cloud-modal-kv-p6"><span>设备编号</span><code>${escHtml(j.device || '—')}</code></div>
+          <div class="cloud-modal-kv-p6"><span>同步状态</span><span>${escHtml(detailStatus)}</span></div>
+          ${j.last > 0 && detailStatus !== lastText ? `<div class="cloud-modal-kv-p6"><span>最近同步</span><span>${escHtml(lastText)}</span></div>` : ''}
+        </div>
+        ${conflictCnt > 0 ? `
+          <div class="cloud-modal-conflict-p6">
+            <b>发现同步冲突（${conflictCnt} 项）</b>
+            <p>${escHtml(getConflictName())}</p>
+            <div class="cloud-modal-btn-row-p6">
+              <button type="button" class="ghost" id="cloud-modal-keep-local-p6">保留本机</button>
+              <button type="button" class="primary" id="cloud-modal-use-remote-p6">使用云端</button>
+            </div>
+          </div>
+        ` : `
+          <button type="button" class="primary cloud-modal-full-btn-p6" id="cloud-modal-sync-btn-p6" ${syncStatus.busy ? 'disabled' : ''}>
+            ${syncStatus.busy ? '同步中...' : '立即同步'}
+          </button>
+          <button type="button" class="ghost cloud-modal-full-btn-p6" id="cloud-modal-resync-btn-p6" ${syncStatus.busy ? 'disabled' : ''}>重新拉取云端全量数据</button>
+        `}
+        <button type="button" class="ghost danger cloud-modal-full-btn-p6" id="cloud-modal-logout-btn-p6" ${syncStatus.busy ? 'disabled' : ''}>退出登录</button>
+      `;
+    } else {
+      const urlVal = j.url || modalDraftUrl || DEFAULT_CLOUD_URL;
+      const userVal = j.username || modalDraftUser || '';
+      bodyHtml = `
+        <p class="muted" style="margin:0 0 12px;font-size:13px">同步题库、待做笔记、学习记录与练习进度；不同步 AI 凭证、缓存、用量与本机外观设置。</p>
+        <form id="cloud-modal-form-p6" class="cloud-modal-form-p6">
+          <label>服务器地址
+            <input id="cloud-modal-url-p6" type="url" value="${escHtml(urlVal)}" placeholder="${DEFAULT_CLOUD_URL}" ${enabled || syncStatus.busy ? 'disabled' : ''} required />
+          </label>
+          <label>账号
+            <input id="cloud-modal-user-p6" type="text" value="${escHtml(userVal)}" placeholder="管理员创建的账号" autocomplete="username" ${syncStatus.busy ? 'disabled' : ''} required />
+          </label>
+          <label>密码
+            <input id="cloud-modal-pass-p6" type="password" value="" placeholder="输入账号密码" autocomplete="current-password" ${syncStatus.busy ? 'disabled' : ''} required />
+          </label>
+          ${modalError ? `<div class="cloud-modal-error-p6" id="cloud-modal-error-p6">${escHtml(modalError)}</div>` : ''}
+          <button type="submit" class="primary cloud-modal-full-btn-p6" id="cloud-modal-submit-btn-p6" ${syncStatus.busy ? 'disabled' : ''}>
+            ${syncStatus.busy ? '正在登录...' : '登录并同步'}
+          </button>
+        </form>
+      `;
+    }
+
+    root.dataset.modalOwner = 'cloud-p6';
+    root.innerHTML = `
+      <div class="misaka-v2-modal-panel cloud-modal-panel-p6" role="dialog" aria-modal="true" aria-labelledby="cloud-modal-title-p6">
+        <div class="misaka-v2-modal-head">
+          <h3 id="cloud-modal-title-p6">云同步</h3>
+          <button type="button" class="ghost mini-btn" id="cloud-modal-close-p6" aria-label="关闭">✕</button>
+        </div>
+        ${bodyHtml}
+      </div>
+    `;
+    root.classList.remove('is-hidden');
+    root.setAttribute('aria-hidden', 'false');
+
+    const closeBtn = $('#cloud-modal-close-p6', root);
+    if (closeBtn) closeBtn.onclick = () => closeCloudModal();
+
+    const syncBtn = $('#cloud-modal-sync-btn-p6', root);
+    if (syncBtn) syncBtn.onclick = () => syncNow(true);
+
+    const resyncBtn = $('#cloud-modal-resync-btn-p6', root);
+    if (resyncBtn) {
+      resyncBtn.onclick = async () => {
+        try {
+          await resyncFromCloud();
+        } catch (err) {
+          modalError = err.message || '重新拉取失败';
+          renderCloudModal(true);
+        }
+      };
+    }
+
+    const logoutBtn = $('#cloud-modal-logout-btn-p6', root);
+    if (logoutBtn) {
+      logoutBtn.onclick = async () => {
+        if (!confirm('退出登录？\n本机学习数据会保留。重新登录原账号后继续同步。')) return;
+        try {
+          await logoutAccount();
+          closeCloudModal();
+          if (host) host.toast('已退出云同步登录。', 'ok');
+        } catch (err) {
+          modalError = err.message;
+          renderCloudModal(true);
+        }
+      };
+    }
+
+    const kl = $('#cloud-modal-keep-local-p6', root);
+    if (kl) kl.onclick = () => { resolveConflict(false); renderCloudModal(true); };
+    const ur = $('#cloud-modal-use-remote-p6', root);
+    if (ur) ur.onclick = () => { resolveConflict(true); renderCloudModal(true); };
+
+    const form = $('#cloud-modal-form-p6', root);
+    if (form) {
+      const urlInput = $('#cloud-modal-url-p6', root);
+      const userInput = $('#cloud-modal-user-p6', root);
+      const passInput = $('#cloud-modal-pass-p6', root);
+      if (urlInput) urlInput.oninput = () => { modalDraftUrl = urlInput.value.trim(); };
+      if (userInput) userInput.oninput = () => { modalDraftUser = userInput.value.trim(); };
+      form.onsubmit = async (ev) => {
+        ev.preventDefault();
+        const u = (urlInput ? urlInput.value : urlVal).trim();
+        const name = (userInput ? userInput.value : '').trim();
+        const pw = passInput ? passInput.value : '';
+        modalDraftUrl = u;
+        modalDraftUser = name;
+        modalError = '';
+        try {
+          const ok = await loginAccount(u, name, pw, async () => confirm(buildMergeConfirmMessage(name)));
+          if (ok) closeCloudModal();
+        } catch (err) {
+          modalError = err.message || '登录失败';
+          renderCloudModal(true);
+        }
+      };
+      if (force) {
+        if (userInput && !userInput.value) userInput.focus();
+        else if (passInput) passInput.focus();
+      }
+    }
   }
 
   function renderHomeCloudBar() {
@@ -1098,52 +1400,51 @@
     const wrap = $('#home-cloud-bar-p6');
     if (!wrap) return;
     const j = getJournal();
-    if (!queue && !j.url) {
-      wrap.innerHTML = '';
-      return;
-    }
-    const state = host.getState();
-    const pendingCnt = (j.pending ? j.pending.length : 0) + (j.sending ? j.sending.length : 0);
+    const enabled = isEnabled();
+    const signed = isSignedIn();
+    const pendingCnt = pendingCount();
     const conflictCnt = j.conflicts ? j.conflicts.length : 0;
-    const remoteId = (j.remote && j.remote[0]) || '';
-    let remoteSession = null;
-    if (remoteId) {
-      if (state.practiceSession && state.practiceSession.sessionId === remoteId) remoteSession = state.practiceSession;
-      else if (Array.isArray(state.savedPractices)) remoteSession = state.savedPractices.find(s => s && s.sessionId === remoteId);
-    }
-
-    const statusLine = syncStatus.busy
-      ? (syncStatus.message || '正在同步...')
-      : (syncStatus.failure
-          ? `⚠ ${syncStatus.failure}`
-          : (isSignedIn()
-              ? `云同步已连接（${j.username}） · 上次同步 ${fmtTs(j.last)}${pendingCnt ? ` · 待传 ${pendingCnt} 项` : ''}`
-              : `已退出云同步（${j.username || '原账号'}） · 保留本地游标 #${j.cursor}${pendingCnt ? ` · 离线待传 ${pendingCnt} 项` : ''}`));
+    const remoteSession = findRemotePracticeSession();
+    const isWarn = !!(syncStatus.failure || conflictCnt > 0);
+    const btnLabel = getCloudButtonLabel();
+    const statusText = getCloudStatusText();
+    const dotClass = syncStatus.busy
+      ? 'is-busy'
+      : (isWarn ? 'is-warn' : (signed ? 'is-ok' : 'is-idle'));
 
     wrap.innerHTML = `
-      <div class="cloud-status-bar-p6 ${syncStatus.failure || conflictCnt ? 'is-warn' : ''}">
-        <div class="cloud-status-copy-p6">
-          <b>私人云同步 V4</b>
-          <span>${escHtml(statusLine)}</span>
-        </div>
-        <div class="row-actions">
-          ${remoteSession ? `<button type="button" class="primary mini-btn" id="home-cloud-resume-remote-p6">接续云端练习（${(remoteSession.currentIndex || 0) + 1}/${remoteSession.questions.length}）</button>` : ''}
-          ${conflictCnt > 0 ? `<button type="button" class="ghost mini-btn" id="home-cloud-keep-local-p6">保留本机</button><button type="button" class="primary mini-btn" id="home-cloud-use-remote-p6">采用云端</button>` : ''}
-          ${isSignedIn() ? `<button type="button" class="ghost mini-btn" id="home-cloud-sync-now-p6" ${syncStatus.busy ? 'disabled' : ''}>立即同步</button>` : `<button type="button" class="ghost mini-btn" id="home-cloud-goto-settings-p6">重新登录</button>`}
+      <div class="cloud-status-bar-p6 ${isWarn ? 'is-warn' : ''} ${signed ? 'is-connected' : ''}">
+        <button type="button" class="cloud-status-copy-p6 cloud-status-trigger-p6" id="home-cloud-status-trigger-p6" title="查看或管理云同步">
+          <span class="cloud-status-dot-p6 ${dotClass}" aria-hidden="true"></span>
+          <b>云同步</b>
+          <span class="cloud-status-text-p6">${escHtml(statusText)}</span>
+        </button>
+        <div class="row-actions cloud-bar-actions-p6">
+          ${remoteSession ? `<button type="button" class="ghost mini-btn" id="home-cloud-resume-remote-p6">继续其他设备的练习（${(remoteSession.currentIndex || 0) + 1}/${remoteSession.questions.length}）</button>` : ''}
+          ${signed && !conflictCnt ? `<button type="button" class="ghost mini-btn" id="home-cloud-manage-btn-p6">管理</button>` : ''}
+          <button type="button" class="primary mini-btn cloud-home-btn-p6 ${checkVisible && signed && !syncStatus.busy && !conflictCnt && !syncStatus.failure && pendingCnt === 0 ? 'is-ok' : ''}" id="home-cloud-sync-btn-p6" ${syncStatus.busy ? 'disabled' : ''}>
+            ${syncStatus.busy ? '<span class="cloud-spinner-p6" aria-hidden="true"></span>' : ''}${escHtml(btnLabel)}
+          </button>
         </div>
       </div>
     `;
 
-    const syncBtn = $('#home-cloud-sync-now-p6', wrap);
-    if (syncBtn) syncBtn.onclick = () => syncNow(true);
-    const goSet = $('#home-cloud-goto-settings-p6', wrap);
-    if (goSet) goSet.onclick = () => { const n = document.querySelector('.nav[data-view="settings"]'); if (n) n.click(); };
+    const statusTrigger = $('#home-cloud-status-trigger-p6', wrap);
+    if (statusTrigger) statusTrigger.onclick = () => openCloudModal();
+    const manageBtn = $('#home-cloud-manage-btn-p6', wrap);
+    if (manageBtn) manageBtn.onclick = () => openCloudModal();
+    const mainBtn = $('#home-cloud-sync-btn-p6', wrap);
+    if (mainBtn) {
+      mainBtn.onclick = () => {
+        if (!isSignedIn() || (getJournal().conflicts || []).length > 0) {
+          openCloudModal();
+        } else {
+          syncNow(true);
+        }
+      };
+    }
     const remBtn = $('#home-cloud-resume-remote-p6', wrap);
     if (remBtn && remoteSession) remBtn.onclick = () => resumeRemotePractice(remoteSession.sessionId);
-    const keepLocal = $('#home-cloud-keep-local-p6', wrap);
-    if (keepLocal) keepLocal.onclick = () => resolveConflict(false);
-    const useRem = $('#home-cloud-use-remote-p6', wrap);
-    if (useRem) useRem.onclick = () => resolveConflict(true);
   }
 
   function renderSettingsCloudPanel() {
@@ -1163,7 +1464,8 @@
 
     const j = getJournal();
     const signed = isSignedIn();
-    const pendingCnt = (j.pending ? j.pending.length : 0) + (j.sending ? j.sending.length : 0);
+    const enabled = isEnabled();
+    const pendingCnt = pendingCount();
     const conflictCnt = j.conflicts ? j.conflicts.length : 0;
 
     panel.innerHTML = `
@@ -1175,19 +1477,20 @@
         <span class="pill">${signed ? '已登录' : (j.userId ? '已暂停（保留游标）' : '未绑定')}</span>
       </div>
       <div class="form-grid" style="margin-top:8px">
-        <label>同步服务器地址<input id="cloud-url-p6" type="url" value="${escHtml(j.url || '')}" placeholder="https://sync.example.com" ${signed ? 'disabled' : ''} /></label>
+        <label>同步服务器地址<input id="cloud-url-p6" type="url" value="${escHtml(j.url || DEFAULT_CLOUD_URL)}" placeholder="${DEFAULT_CLOUD_URL}" ${signed || enabled ? 'disabled' : ''} /></label>
         <label>账号<input id="cloud-user-p6" type="text" value="${escHtml(j.username || '')}" placeholder="管理员创建的用户名" ${signed ? 'disabled' : ''} /></label>
         <label>密码<input id="cloud-pass-p6" type="password" value="" placeholder="${signed ? '已登录，无需重填' : '输入账号密码'}" ${signed ? 'disabled' : ''} /></label>
       </div>
       <div class="actions wrap-v23" style="margin-top:10px">
         ${signed
           ? `<button type="button" class="primary" id="cloud-sync-btn-p6" ${syncStatus.busy ? 'disabled' : ''}>立即同步</button>
+             <button type="button" class="ghost" id="cloud-resync-btn-p6" ${syncStatus.busy ? 'disabled' : ''}>重新拉取云端全量</button>
              <button type="button" class="ghost danger" id="cloud-logout-btn-p6" ${syncStatus.busy ? 'disabled' : ''}>退出登录</button>`
           : `<button type="button" class="primary" id="cloud-login-btn-p6" ${syncStatus.busy ? 'disabled' : ''}>登录并启用云同步</button>`
         }
         ${conflictCnt > 0 ? `<button type="button" class="ghost" id="cloud-keep-local-p6">冲突：保留本机</button><button type="button" class="primary" id="cloud-use-remote-p6">冲突：采用云端</button>` : ''}
         <span class="muted" id="cloud-status-msg-p6">
-          ${escHtml(syncStatus.message || syncStatus.failure || (j.userId ? `游标 #${j.cursor} · 上次同步 ${fmtTs(j.last)} · 待发 ${pendingCnt} 项` : '未配置同步服务'))}
+          ${escHtml(syncStatus.message || syncStatus.failure || (j.userId ? `游标 #${j.cursor} · ${formatLastSyncTime(j.last)} · 待发 ${pendingCnt} 项` : '未配置同步服务'))}
         </span>
       </div>
     `;
@@ -1199,7 +1502,7 @@
         const name = $('#cloud-user-p6', panel).value.trim();
         const pw = $('#cloud-pass-p6', panel).value;
         try {
-          await loginAccount(u, name, pw, async () => confirm('检测到本机已有题库数据，首次绑定将自动在本地保留合并前备份并与云端合并，是否继续？'));
+          await loginAccount(u, name, pw, async () => confirm(buildMergeConfirmMessage(name)));
         } catch (err) {
           host.toast('云同步登录失败：' + err.message, 'danger');
         }
@@ -1207,6 +1510,13 @@
     }
     const syncBtn = $('#cloud-sync-btn-p6', panel);
     if (syncBtn) syncBtn.onclick = () => syncNow(true);
+    const resyncBtn = $('#cloud-resync-btn-p6', panel);
+    if (resyncBtn) {
+      resyncBtn.onclick = async () => {
+        try { await resyncFromCloud(); }
+        catch (e) { host.toast(e.message, 'danger'); }
+      };
+    }
     const logoutBtn = $('#cloud-logout-btn-p6', panel);
     if (logoutBtn) {
       logoutBtn.onclick = async () => {
@@ -1226,6 +1536,7 @@
   function renderCloudUi() {
     renderHomeCloudBar();
     renderSettingsCloudPanel();
+    if (modalOpen) renderCloudModal(false);
   }
 
   async function hydrateCloud(webState) {
@@ -1251,6 +1562,12 @@
         if (isSignedIn() && !syncStatus.busy) syncNow(false);
       });
     }
+    if (typeof document !== 'undefined' && !escBound) {
+      escBound = true;
+      document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape' && modalOpen) closeCloudModal();
+      });
+    }
     renderCloudUi();
     hydrateCloud(host.getState());
   }
@@ -1265,9 +1582,13 @@
     CloudQueueMod,
     PracticeData,
     PracticeRetention,
+    DEFAULT_CLOUD_URL,
     normalizeSyncUrl,
     isValidSyncUrl,
     sha256Hex,
+    formatLastSyncTime,
+    getCloudButtonLabel,
+    getCloudStatusText,
     webSessionToCloudDoc,
     cloudSessionDocToWeb,
     webStateToCloudDoc,
@@ -1280,8 +1601,12 @@
     loginAccount,
     logoutAccount,
     syncNow,
+    resyncFromCloud,
     resolveConflict,
+    openCloudModal,
+    closeCloudModal,
     getJournal,
+    isEnabled,
     isSignedIn,
     renderCloudUi
   };
