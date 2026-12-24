@@ -2,6 +2,10 @@
 
 > 更新：2026-12-24。本文件记录当前任务。安卓和鸿蒙的阶段计划分别见 `docs/native/实施方案/` 和 `docs/harmony/实施方案/`。跨会话事实与决策见 `memory.md`。
 
+## 已完成：Web 端版本号与鸿蒙同步（`v0.9.62-web`，2026-12-24）
+
+- [x] 将 Web 版版本号与鸿蒙当前版本 `v0.9.62-harmony` 同步为 `v0.9.62-web`（`apps/web/app.js` / `apps/web/index.html` / `apps/web/js/web-harmony-shell.js` / `CHANGELOG.md` / `plan.md` / `memory.md`），首页横幅与页面标题对齐鸿蒙简洁版本号格式。
+
 ## 已完成：Web 端按鸿蒙平板态 UI 全面重构布局（`v0.10.0-web`，2026-12-24）
 
 用户要求：重新布局 Web 版，完全按照鸿蒙版的 UI（平板展开态）来设计，保持全部业务能力与三主题完整可用。未修改 `apps/harmony/`、`apps/android/`、`apps/sync/`。

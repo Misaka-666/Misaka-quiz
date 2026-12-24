@@ -1,5 +1,5 @@
 (function(){
-const APP_VERSION='v0.10.0-web：全面采用鸿蒙平板态 UI 布局（88px 侧边导航 / 首页品牌云同步横幅 / 练习与我的子页重构）';
+const APP_VERSION='v0.9.62-web';
 /* MISAKA_WEB_AI_PATCH_START — AI Prompts */
 const AI_REVIEW_SYSTEM_PROMPT=`
 你是 Misaka Quiz 的题库核对助手。你的任务是检查题目识别结果是否存在异常，而不是重新出题。

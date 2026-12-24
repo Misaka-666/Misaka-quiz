@@ -1187,7 +1187,7 @@
       detailCard.appendChild(aboutPanel);
     }
     const verText = (host && typeof host.getVersion === 'function' ? host.getVersion() : '') ||
-      ($('#home-version-label')?.textContent || 'v0.10.0-web');
+      ($('#home-version-label')?.textContent || 'v0.9.62-web');
     aboutPanel.innerHTML = `
       <div class="hm-sub-card" style="text-align:center">
         <p class="hm-caption" style="font-size:14px">我是 Misaka，欢迎关注。</p>
