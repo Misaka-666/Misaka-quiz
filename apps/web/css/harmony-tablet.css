@@ -1,0 +1,1415 @@
+/* ==========================================================================
+ * Misaka Quiz Web — 鸿蒙平板态 UI 布局与视觉规范（1:1 对齐 apps/harmony/）
+ * 全部使用 CSS 变量（零硬编码白底），完整适配浅色 / 暗色 / 护眼三主题。
+ * ========================================================================== */
+
+/* ---------- 1. 基础画布与旧版装饰清理 ---------- */
+html, body {
+  background: var(--bg) !important;
+  color: var(--ink) !important;
+}
+
+body {
+  margin: 0;
+  font-family: "HarmonyOS Sans SC", "HarmonyOS Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* 隐藏旧版 Web 冗余顶栏、角落贴纸、侧栏折叠悬浮钮、页头插画条与遗留大英雄卡 */
+.topbar,
+.web-peeking-wrap,
+.sidebar-toggle,
+#sidebar-toggle,
+.page-art-strip,
+.import-stage-panel,
+.hm-legacy-hidden {
+  display: none !important;
+}
+
+body.side-collapsed .app {
+  grid-template-columns: 88px minmax(0, 1fr) !important;
+}
+
+body.side-collapsed aside.side {
+  display: flex !important;
+  transform: none !important;
+  opacity: 1 !important;
+  pointer-events: auto !important;
+}
+
+/* ---------- 2. 鸿蒙平板 88px 侧边导航栏 / 窄屏 56px 底部栏 ---------- */
+.app {
+  display: grid !important;
+  grid-template-columns: 88px minmax(0, 1fr) !important;
+  min-height: 100vh;
+  background: var(--bg);
+}
+
+aside.side {
+  position: sticky !important;
+  top: 0 !important;
+  left: 0 !important;
+  right: auto !important;
+  bottom: auto !important;
+  height: 100vh !important;
+  width: 88px !important;
+  max-width: 88px !important;
+  margin: 0 !important;
+  padding: 16px 8px !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  background: var(--card) !important;
+  border: 0 !important;
+  border-right: 1px solid var(--line) !important;
+  backdrop-filter: none !important;
+  display: flex !important;
+  flex-direction: column !important;
+  align-items: stretch !important;
+  gap: 6px !important;
+  z-index: 40;
+  overflow: hidden !important;
+  transform: none !important;
+}
+
+aside.side .brand,
+aside.side #side-theme-toggle-p6,
+aside.side .nav:not(.hm-rail-tab) {
+  display: none !important;
+}
+
+aside.side .nav.hm-rail-tab {
+  display: flex !important;
+  flex-direction: column !important;
+  align-items: center !important;
+  justify-content: center !important;
+  gap: 4px !important;
+  width: 100% !important;
+  min-height: 58px !important;
+  margin: 0 !important;
+  padding: 10px 4px !important;
+  border: 0 !important;
+  border-radius: 14px !important;
+  box-shadow: none !important;
+  background: transparent !important;
+  color: var(--muted) !important;
+  font-size: 12px !important;
+  font-weight: 400 !important;
+  line-height: 1.25 !important;
+  text-align: center !important;
+  cursor: pointer;
+  position: relative;
+}
+
+aside.side .nav.hm-rail-tab:hover {
+  background: var(--surface-muted) !important;
+  color: var(--ink) !important;
+  box-shadow: none !important;
+}
+
+aside.side .nav.hm-rail-tab.active,
+aside.side .nav.hm-rail-tab.active:hover {
+  background: var(--blue2) !important;
+  color: var(--blue) !important;
+  font-weight: 600 !important;
+  box-shadow: none !important;
+}
+
+.hm-rail-icon {
+  font-size: 20px;
+  line-height: 1.15;
+  display: block;
+}
+
+.hm-rail-label {
+  font-size: 12px;
+  line-height: 1.2;
+  display: block;
+}
+
+/* 窄屏 (<600px) 或用户关闭「平板侧边导航」时，回落鸿蒙底部四 Tab 栏 */
+html.hm-bottom-nav .app {
+  display: block !important;
+  padding-bottom: 64px !important;
+}
+
+html.hm-bottom-nav aside.side {
+  position: fixed !important;
+  left: 0 !important;
+  right: 0 !important;
+  bottom: 0 !important;
+  top: auto !important;
+  width: 100% !important;
+  max-width: none !important;
+  height: 56px !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  display: flex !important;
+  flex-direction: row !important;
+  gap: 0 !important;
+  border: 0 !important;
+  border-top: 1px solid var(--line) !important;
+  z-index: 95 !important;
+}
+
+html.hm-bottom-nav aside.side .nav.hm-rail-tab {
+  flex: 1 1 0 !important;
+  width: auto !important;
+  height: 100% !important;
+  min-height: 56px !important;
+  border-radius: 0 !important;
+  padding: 4px 0 !important;
+  gap: 2px !important;
+}
+
+html.hm-bottom-nav aside.side .nav.hm-rail-tab.active,
+html.hm-bottom-nav aside.side .nav.hm-rail-tab.active:hover {
+  background: transparent !important;
+  color: var(--blue) !important;
+}
+
+html.hm-bottom-nav .hm-rail-icon {
+  font-size: 16px;
+}
+
+@media (max-width: 599px) {
+  .app {
+    display: block !important;
+    padding-bottom: 64px !important;
+  }
+  aside.side {
+    position: fixed !important;
+    left: 0 !important;
+    right: 0 !important;
+    bottom: 0 !important;
+    top: auto !important;
+    width: 100% !important;
+    max-width: none !important;
+    height: 56px !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    display: flex !important;
+    flex-direction: row !important;
+    gap: 0 !important;
+    border: 0 !important;
+    border-top: 1px solid var(--line) !important;
+    z-index: 95 !important;
+  }
+  aside.side .nav.hm-rail-tab {
+    flex: 1 1 0 !important;
+    width: auto !important;
+    height: 100% !important;
+    min-height: 56px !important;
+    border-radius: 0 !important;
+    padding: 4px 0 !important;
+    gap: 2px !important;
+  }
+  aside.side .nav.hm-rail-tab.active,
+  aside.side .nav.hm-rail-tab.active:hover {
+    background: transparent !important;
+    color: var(--blue) !important;
+  }
+  .hm-rail-icon {
+    font-size: 16px;
+  }
+}
+
+/* ---------- 3. 主内容区与卡片基调 ---------- */
+.main {
+  padding: 0 !important;
+  min-width: 0;
+  background: var(--bg);
+  min-height: 100vh;
+}
+
+.view {
+  max-width: 860px;
+  margin: 0 auto;
+  padding: 16px 20px 36px;
+}
+
+@media (max-width: 599px) {
+  .view {
+    padding: 12px 14px 28px;
+  }
+}
+
+/* 沉浸练习/考试态全宽展示，彻底隐藏侧边栏与底部栏 */
+body.practice-focus .app,
+body.exam-focus .app {
+  display: block !important;
+  padding-bottom: 0 !important;
+}
+
+body.practice-focus aside.side,
+body.exam-focus aside.side {
+  display: none !important;
+}
+
+body.practice-focus .main,
+body.exam-focus .main {
+  width: 100% !important;
+  max-width: none !important;
+  margin: 0 !important;
+  padding: 0 !important;
+}
+
+body.practice-focus #practice,
+body.exam-focus #exam {
+  width: 100% !important;
+  max-width: none !important;
+  margin: 0 !important;
+  padding: 16px !important;
+}
+
+/* 统一卡片风格：14px 圆角、flat var(--card)、克制边框 */
+.card {
+  background: var(--card) !important;
+  border: 1px solid var(--line) !important;
+  border-radius: 14px !important;
+  box-shadow: none !important;
+  padding: 16px !important;
+  margin-bottom: 14px !important;
+}
+
+/* ---------- 4. 鸿蒙设计原子组件（PillButton / SmallChip / ToggleRow / SubpageHeader） ---------- */
+.hm-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.hm-section-title {
+  margin: 2px 0 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.hm-caption {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+.hm-pill-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 44px;
+  min-width: 72px;
+  padding: 0 18px;
+  border-radius: 22px;
+  border: 1px solid var(--line);
+  background: var(--card);
+  color: var(--ink);
+  font-size: 15px;
+  font-weight: 500;
+  line-height: 1.2;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: background-color 0.15s ease, border-color 0.15s ease, opacity 0.15s ease;
+}
+
+.hm-pill-btn:hover:not(:disabled) {
+  border-color: var(--blue);
+}
+
+.hm-pill-btn.is-primary {
+  background: var(--blue);
+  border-color: var(--blue);
+  color: var(--on-brand);
+  font-weight: 600;
+}
+
+.hm-pill-btn.is-primary:hover:not(:disabled) {
+  opacity: 0.92;
+}
+
+.hm-pill-btn.is-danger {
+  background: var(--card);
+  border-color: var(--line);
+  color: var(--red);
+}
+
+.hm-pill-btn.is-grow {
+  flex: 1 1 0;
+  width: 100%;
+}
+
+.hm-pill-btn.is-compact {
+  min-height: 36px;
+  min-width: 56px;
+  padding: 0 14px;
+  font-size: 14px;
+}
+
+.hm-pill-btn:disabled {
+  background: var(--surface-muted);
+  border-color: var(--line);
+  color: var(--text-disabled);
+  cursor: not-allowed;
+}
+
+.hm-btn-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+}
+
+.hm-btn-row.is-center {
+  justify-content: center;
+}
+
+.hm-chip-wrap {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.hm-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 8px 14px;
+  border-radius: 18px;
+  border: 1px solid var(--line);
+  background: var(--card);
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.2;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.hm-chip:hover {
+  border-color: var(--blue);
+}
+
+.hm-chip.is-active {
+  background: var(--blue2);
+  border-color: var(--blue);
+  color: var(--blue);
+  font-weight: 600;
+}
+
+.hm-toggle-card {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 6px 12px;
+}
+
+.hm-toggle-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 2px;
+  cursor: pointer;
+}
+
+.hm-toggle-row + .hm-toggle-row {
+  border-top: 1px solid var(--line);
+}
+
+.hm-toggle-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.hm-toggle-copy b {
+  font-size: 15px;
+  font-weight: 500;
+  color: var(--ink);
+}
+
+.hm-toggle-copy span {
+  font-size: 12px;
+  color: var(--muted);
+  line-height: 1.4;
+}
+
+.hm-toggle-pill {
+  flex: 0 0 auto;
+  border: 0;
+  border-radius: 16px;
+  padding: 7px 14px;
+  font-size: 13px;
+  font-weight: 500;
+  background: var(--surface-muted);
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.hm-toggle-pill.is-on {
+  background: var(--blue2);
+  color: var(--blue);
+  font-weight: 600;
+}
+
+.hm-notice {
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: var(--surface-muted);
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.hm-notice.is-warn {
+  background: var(--amber2);
+  color: var(--amber);
+}
+
+/* 二级子页统一顶栏：‹ 返回 + 标题 + 右侧计数 */
+.hm-subpage-header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 4px 0 14px;
+  margin-bottom: 4px;
+}
+
+.hm-back-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 10px 6px 4px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--ink);
+  font-size: 16px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.hm-back-btn:hover {
+  background: var(--surface-muted);
+  color: var(--blue);
+}
+
+.hm-subpage-title {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 700;
+  color: var(--ink);
+  letter-spacing: -0.02em;
+}
+
+.hm-subpage-meta {
+  margin-left: auto;
+  font-size: 13px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+/* ---------- 5. Tab 1 首页（1:1 对齐 Index.ets homeTab） ---------- */
+.hm-home-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 24px 16px 24px 20px;
+  border-radius: 20px;
+  background: var(--blue);
+  color: var(--on-brand);
+  margin-bottom: 14px;
+}
+
+.hm-home-banner-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.hm-home-brand-title {
+  font-size: 26px;
+  font-weight: 700;
+  line-height: 1.15;
+  color: var(--on-brand);
+  letter-spacing: -0.02em;
+}
+
+.hm-home-banner #home-version-label {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 1.4;
+  letter-spacing: 0;
+  color: var(--on-brand-sub);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+/* 首页品牌横幅内嵌云同步按钮（对齐 Index.ets cloudButton()） */
+.hm-home-banner #home-cloud-bar-p6 {
+  flex: 0 0 auto;
+  margin: 0;
+}
+
+.hm-home-banner .hm-cloud-col {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  min-width: 102px;
+}
+
+.hm-home-banner .hm-cloud-main-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-width: 96px;
+  height: 40px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 20px;
+  background: var(--on-brand);
+  color: var(--blue);
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: transform 0.16s ease, opacity 0.16s ease;
+}
+
+.hm-home-banner .hm-cloud-main-btn:hover:not(:disabled) {
+  opacity: 0.94;
+}
+
+.hm-home-banner .hm-cloud-main-btn:disabled {
+  opacity: 0.72;
+  cursor: default;
+}
+
+.hm-home-banner .hm-cloud-main-btn.is-ok {
+  transform: scale(1.05);
+}
+
+.hm-home-banner .hm-cloud-status-link {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  color: var(--on-brand-sub);
+  font-size: 12px;
+  line-height: 1.3;
+  text-align: center;
+  max-width: 126px;
+  cursor: pointer;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.hm-home-banner .hm-cloud-status-link:hover {
+  text-decoration: underline;
+}
+
+.hm-home-banner .cloud-spinner-p6 {
+  border-color: var(--blue2);
+  border-top-color: var(--blue);
+}
+
+/* 首页 3 格数据指标卡 */
+.hm-metric-row {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.hm-metric-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 4px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  text-align: left;
+  min-width: 0;
+}
+
+.hm-metric-card.is-clickable {
+  cursor: pointer;
+  transition: border-color 0.15s ease;
+}
+
+.hm-metric-card.is-clickable:hover {
+  border-color: var(--blue);
+}
+
+.hm-metric-value {
+  font-size: 17px;
+  font-weight: 700;
+  color: var(--ink);
+  line-height: 1.3;
+  max-width: 100%;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  word-break: break-word;
+}
+
+.hm-metric-label {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+/* 首页继续训练与远端接续区域 */
+#dashboard #home-resume-banner-wrap {
+  margin-bottom: 12px;
+}
+
+#dashboard #home-resume-banner-wrap:empty {
+  display: none;
+  margin-bottom: 0;
+}
+
+#dashboard .resume-banner-card {
+  margin: 0 0 10px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+#dashboard .resume-banner-main {
+  display: none;
+}
+
+#dashboard .resume-banner-actions {
+  width: 100%;
+}
+
+#dashboard #home-resume-practice-btn {
+  width: 100%;
+  min-height: 44px;
+  border-radius: 22px;
+  font-size: 15px;
+  font-weight: 600;
+  background: var(--blue);
+  color: var(--on-brand);
+  border: 1px solid var(--blue);
+}
+
+#dashboard .saved-practices-inline-p7 {
+  margin-top: 8px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: var(--card);
+  border: 1px solid var(--line);
+}
+
+.hm-remote-practice-wrap {
+  margin-bottom: 12px;
+}
+
+.hm-remote-practice-wrap:empty {
+  display: none;
+  margin-bottom: 0;
+}
+
+/* 首页双主行动按钮 + 2×3 快捷入口卡 */
+.hm-home-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.hm-shortcut-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.hm-shortcut-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  padding: 14px 16px;
+  border-radius: 14px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.hm-shortcut-card:hover {
+  border-color: var(--blue);
+}
+
+.hm-shortcut-title {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--ink);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.hm-shortcut-sub {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+/* ---------- 6. Tab 2 练习设置页（1:1 对齐 Index.ets practiceTab） ---------- */
+.hm-practice-header-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 16px;
+  border-radius: 14px;
+  background: var(--card);
+  border: 1px solid var(--line);
+}
+
+.hm-practice-scope-trigger {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  min-width: 0;
+  flex: 1 1 auto;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  text-align: left;
+  cursor: pointer;
+}
+
+.hm-practice-scope-name {
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--ink);
+  line-height: 1.3;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  word-break: break-word;
+}
+
+.hm-practice-scope-sub {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.hm-saved-list-card {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  overflow: hidden;
+}
+
+.hm-saved-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 100%;
+  padding: 12px 14px;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+}
+
+.hm-saved-row + .hm-saved-row {
+  border-top: 1px solid var(--line);
+}
+
+.hm-saved-row:hover {
+  background: var(--surface-muted);
+}
+
+.hm-saved-row-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+}
+
+.hm-saved-row-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 15px;
+  font-weight: 500;
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.hm-saved-row-prog {
+  font-size: 14px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.hm-saved-row-arrow {
+  font-size: 16px;
+  color: var(--text-tertiary);
+}
+
+.hm-saved-row-time {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.hm-stepper-val {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--ink);
+  min-width: 78px;
+  text-align: center;
+}
+
+/* 隐藏旧版练习设置卡（保留 DOM 与事件绑定，由鸿蒙练习面板驱动） */
+#practice > .card.hm-legacy-practice-card {
+  display: none !important;
+}
+
+body:not(.practice-focus) #practice #practice-card {
+  display: none !important;
+}
+
+body.practice-focus #harmony-practice-setup {
+  display: none !important;
+}
+
+body.practice-focus #practice-card.has-split-shell-p3,
+body.exam-focus #exam-card.has-split-shell-p3 {
+  width: 100% !important;
+  max-width: 1360px !important;
+  margin: 0 auto !important;
+}
+
+/* ---------- 7. 范围选择弹窗（对齐 Index.ets practiceScopeSheet） ---------- */
+.hm-scope-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 440px;
+  overflow-y: auto;
+  margin-bottom: 12px;
+}
+
+.hm-scope-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 12px;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+  color: var(--ink);
+  font-size: 15px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.hm-scope-item:hover {
+  background: var(--surface-muted);
+}
+
+.hm-scope-item.is-group {
+  background: var(--blue2);
+  font-weight: 600;
+}
+
+.hm-scope-item.is-bank {
+  padding-left: 26px;
+}
+
+.hm-scope-item-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  word-break: break-word;
+}
+
+.hm-scope-item-count {
+  font-size: 13px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.hm-scope-item-check {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--blue);
+}
+
+/* ---------- 8. Tab 3 导入页（对齐 Index.ets importTab + ImportPage） ---------- */
+.hm-import-c1-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px 16px;
+  border-radius: 14px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  margin-bottom: 14px;
+}
+
+.hm-import-c1-card b {
+  font-size: 15px;
+  color: var(--ink);
+}
+
+.hm-import-c1-card p {
+  margin: 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.hm-import-mode-bar {
+  display: flex;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.hm-import-card-hidden {
+  display: none !important;
+}
+
+/* ---------- 9. Tab 4 我的与二级子页（1:1 对齐 Index.ets meTab + Appearance/AI/Data/About） ---------- */
+.hm-me-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.hm-me-kicker {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--blue);
+  line-height: 1.3;
+}
+
+.hm-me-title {
+  margin: 2px 0 0;
+  font-size: 24px;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.hm-theme-menu-wrap {
+  position: relative;
+}
+
+.hm-theme-trigger {
+  border: 0;
+  border-radius: 18px;
+  padding: 8px 14px;
+  font-size: 13px;
+  font-weight: 600;
+  background: var(--blue2);
+  color: var(--blue);
+  cursor: pointer;
+}
+
+.hm-theme-popover {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 6px);
+  min-width: 112px;
+  padding: 6px;
+  border-radius: 12px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  z-index: 60;
+}
+
+.hm-theme-popover[hidden] {
+  display: none !important;
+}
+
+.hm-theme-opt {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 12px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ink);
+  font-size: 14px;
+  cursor: pointer;
+  text-align: left;
+}
+
+.hm-theme-opt:hover {
+  background: var(--surface-muted);
+}
+
+.hm-theme-opt.is-active {
+  color: var(--blue);
+  font-weight: 600;
+  background: var(--blue2);
+}
+
+.hm-me-hero {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 16px 18px;
+  border-radius: 18px;
+  background: var(--blue2);
+  margin-bottom: 14px;
+}
+
+.hm-me-hero-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.hm-me-hero-copy b {
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.hm-me-hero-copy span {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.hm-me-hero-art {
+  width: 84px;
+  height: 84px;
+  object-fit: contain;
+  border-radius: 12px;
+  flex: 0 0 auto;
+}
+
+html.misaka-mode-off .hm-me-hero-art,
+html.misaka-mode-off .hm-about-art {
+  display: none !important;
+}
+
+.hm-strip-card {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.hm-strip-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  padding: 12px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.14s ease;
+}
+
+.hm-strip-row:hover {
+  background: var(--surface-muted);
+}
+
+.hm-strip-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.hm-strip-copy b {
+  font-size: 15px;
+  font-weight: 500;
+  color: var(--ink);
+}
+
+.hm-strip-copy span {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.hm-strip-arrow {
+  font-size: 18px;
+  color: var(--muted);
+  flex: 0 0 auto;
+}
+
+/* 「我的」子页路由显隐控制（保持原 DOM 节点存活） */
+#settings[data-me-subpage="root"] > .card.hm-settings-detail-card {
+  display: none !important;
+}
+
+#settings:not([data-me-subpage="root"]) #hm-me-root {
+  display: none !important;
+}
+
+#settings[data-me-subpage="root"] #hm-me-subpage-header {
+  display: none !important;
+}
+
+/* 子页内按路由过滤对应区块 */
+#settings[data-me-subpage="appearance"] .hm-settings-detail-card > *:not(#settings-appearance-panel-p6) {
+  display: none !important;
+}
+
+#settings[data-me-subpage="ai"] .hm-settings-detail-card > *:not(#settings-ai-panel) {
+  display: none !important;
+}
+
+#settings[data-me-subpage="data"] .hm-settings-detail-card > *:not(#hm-data-tiles-panel):not(#settings-data-tools-p10):not(#hm-data-backup-note) {
+  display: none !important;
+}
+
+#settings[data-me-subpage="about"] .hm-settings-detail-card > *:not(#hm-about-page-panel) {
+  display: none !important;
+}
+
+#settings .hm-settings-detail-card {
+  background: transparent !important;
+  border: 0 !important;
+  padding: 0 !important;
+  margin: 0 !important;
+}
+
+#settings .hm-settings-detail-card > .data-tools-v23,
+#settings .hm-settings-detail-card > .hm-sub-card {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 16px;
+  margin: 0 0 14px;
+}
+
+/* 数据管理 2×2 操作格（对齐 DataManagerPage.ets） */
+.hm-data-tiles {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.hm-data-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 16px 12px;
+  border: 0;
+  border-radius: 12px;
+  background: var(--surface-muted);
+  cursor: pointer;
+  transition: opacity 0.15s ease;
+}
+
+.hm-data-tile:hover {
+  opacity: 0.88;
+}
+
+.hm-data-tile b {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.hm-data-tile span {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.hm-data-tile.is-warn {
+  background: var(--amber2);
+}
+
+.hm-data-tile.is-warn b {
+  color: var(--warn);
+}
+
+/* 关于页（对齐 AboutPage.ets） */
+.hm-about-art {
+  width: 132px;
+  height: 132px;
+  object-fit: contain;
+  border-radius: 16px;
+  margin-top: 8px;
+}
+
+/* ---------- 10. 考试设置页快捷胶囊区（对齐 ExamSetupPage.ets） ---------- */
+.hm-exam-quick-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.hm-exam-advanced-details {
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: var(--surface-muted);
+  padding: 10px 14px;
+}
+
+.hm-exam-advanced-details summary {
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.hm-exam-advanced-details[open] summary {
+  margin-bottom: 12px;
+}
+
+/* ---------- 11. 鸿蒙风格选项卡片微调（ChoiceCard 32px 圆形选项标） ---------- */
+.quiz-card .option-btn,
+.quiz-card .opt {
+  border-radius: 14px;
+  border-width: 1.5px;
+}
+
+/* ---------- 12. 鸿蒙开屏叠层（对齐 Index.ets splashOverlay） ---------- */
+.app-splash {
+  background: var(--bg) !important;
+  padding: 0 !important;
+}
+
+.app-splash-card {
+  position: relative;
+  width: 100vw !important;
+  height: 100vh !important;
+  max-width: none !important;
+  border-radius: 0 !important;
+  border: 0 !important;
+  box-shadow: none !important;
+  padding: 0 !important;
+  background: var(--bg) !important;
+  display: flex !important;
+  flex-direction: column;
+  justify-content: flex-end;
+  align-items: center;
+  overflow: hidden;
+}
+
+.app-splash-logo.misaka-splash-illus-p6 {
+  position: absolute !important;
+  inset: 0;
+  width: 100% !important;
+  height: 100% !important;
+  max-width: none !important;
+  max-height: none !important;
+  object-fit: cover !important;
+  border-radius: 0 !important;
+  z-index: 0;
+}
+
+.hm-splash-overlay-copy {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 0 24px 56px;
+}
+
+.app-splash-title {
+  font-size: 38px !important;
+  font-weight: 800 !important;
+  line-height: 1.1;
+  display: flex;
+  gap: 8px;
+  margin: 0 !important;
+}
+
+.hm-splash-brand-a {
+  color: #1F5EA8;
+}
+
+.hm-splash-brand-b {
+  color: #FF78AD;
+}
+
+.app-splash-subtitle {
+  font-size: 16px !important;
+  font-weight: 500;
+  color: #7C9ED6 !important;
+  margin: 0 !important;
+}
+
+.hm-splash-progress-track {
+  width: min(360px, 54vw);
+  height: 14px;
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.46);
+  overflow: hidden;
+  margin: 12px 0 8px;
+}
+
+.hm-splash-progress-fill {
+  height: 100%;
+  width: 100%;
+  border-radius: 7px;
+  background: #FF6EA7;
+  transform-origin: left center;
+  animation: hmSplashFill 1.4s linear forwards;
+}
+
+@keyframes hmSplashFill {
+  from { transform: scaleX(0.05); }
+  to { transform: scaleX(1); }
+}
+
+.hm-splash-loading-text {
+  font-size: 15px;
+  font-weight: 500;
+  color: #7C9ED6;
+}
+
+.app-splash-dots {
+  display: none !important;
+}

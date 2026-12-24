@@ -414,8 +414,8 @@ function makeQ(id, number, type, stem, extra = {}) {
   assert.ok(html.includes('<section id="search"'));
   assert.ok(html.includes('./js/web-lists-search-p4.js'));
   // 首页快捷入口：笔记本必须在收藏夹右侧（HTML 中出现在收藏夹之后）
-  const favHomeIdx = html.indexOf('data-view=&quot;favorites&quot;');
-  const noteHomeIdx = html.indexOf('data-view=&quot;notebook&quot;');
+  const favHomeIdx = Math.max(html.indexOf('data-hm-go="favorites"'), html.indexOf('data-view=&quot;favorites&quot;'));
+  const noteHomeIdx = Math.max(html.indexOf('data-hm-go="notebook"'), html.indexOf('data-view=&quot;notebook&quot;'));
   assert.ok(favHomeIdx > 0 && noteHomeIdx > favHomeIdx, '首页快捷入口笔记本应在收藏夹右侧');
   assert.ok(!/#fff(?:fff)?\b/i.test(cssText), 'misaka-v2.css 严禁硬编码 #fff 白底');
 

@@ -2,6 +2,20 @@
 
 > 更新：2026-12-24。本文件记录当前任务。安卓和鸿蒙的阶段计划分别见 `docs/native/实施方案/` 和 `docs/harmony/实施方案/`。跨会话事实与决策见 `memory.md`。
 
+## 已完成：Web 端按鸿蒙平板态 UI 全面重构布局（`v0.10.0-web`，2026-12-24）
+
+用户要求：重新布局 Web 版，完全按照鸿蒙版的 UI（平板展开态）来设计，保持全部业务能力与三主题完整可用。未修改 `apps/harmony/`、`apps/android/`、`apps/sync/`。
+
+- [x] **外观与布局样式表（`apps/web/css/harmony-tablet.css`）**：88px 左侧四 Tab 导航栏（≥600px 且开启平板侧边导航）/ 56px 全宽底部四 Tab 栏（<600px 窄屏或关闭侧边导航），全 CSS 变量（零硬编码 `#fff`/`#ffffff`）适配浅色/暗色/护眼三主题，统一 PillButton/SmallChip/SettingToggleRow/二级页 `‹ 返回` 顶栏与鸿蒙开屏叠层；隐藏旧版顶栏、渐变底色、页头插画条与角落挂件，并修正沉浸练习/考试双栏居中宽度。
+- [x] **鸿蒙平板壳与交互控制器（`apps/web/js/web-harmony-shell.js`）**：
+  - 首页 1:1 复刻 `Index.ets` `homeTab()`：蓝色品牌横幅内嵌云同步按钮与状态、3 格指标卡（点击首卡弹分组/题库练习范围选择器）、继续训练/远端续答胶囊、开始练习/开始考试双主按钮、2×3 快捷入口卡（题库管理/错题本/收藏夹/笔记本/学习记录/跨库搜题）。
+  - 练习页 1:1 复刻 `Index.ets` `practiceTab()`：顶部范围卡+开始练习、继续练习与暂存练习（`X/5`）分隔列表、随机/顺序与起点控制、背题开关、即时/批量与每组题数、题型/题量 SmallChip 与步进器，并与底层表单及 `MisakaWebSession` 双向同步。
+  - 导入页对齐 `importTab()`：内置 C1 题库卡 + 单文件/双文件分段切换。
+  - 我的页 1:1 复刻 `Index.ets` `meTab()`：顶部 `Me / 设置与资料` + 主题菜单、Misaka 英雄卡、`功能与档案` 6 条目（外观偏好 / AI 设置 / Token 用量 / 云同步 / 数据管理 / 关于 Misaka Quiz，分别进入带 `‹ 返回` 的聚焦子页或原生弹窗）与 5 项 `刷题偏好` 开关卡；数据管理页对齐 `DataManagerPage.ets`（2×2 操作格 + 存储空间 + 本机诊断日志）；外观偏好新增「平板侧边导航」开关。
+  - 考试设置对齐 `ExamSetupPage.ets`（快捷题量/时长胶囊 + 乱序开关 + 主按钮 + 折叠高级配置），所有二级页统一带 `‹ 返回` 顶栏。
+- [x] **接线、升版与验收**：接入 `apps/web/index.html`、`apps/web/app.js`、`apps/web/js/web-cloud-sync-p6.js`；升版 `v0.10.0-web`；全部 12 份 Web JS `node --check` 通过；新增 `test/web-regression/phase11-harmony-tablet-ui.mjs`，Phase 1–11 全部 11 套 Node 回归通过；Playwright 无头 Edge 实测平板 `1280×800`（浅色/护眼/暗色）与窄屏 `390×844` 7/7 项全通（`0 pageerror`、`0 404`）并逐页截图视觉核验。
+- [ ] 未执行项：尚未推送到 GitHub Pages（等待用户确认后再 `git commit` / `git push`）；真实移动端触摸设备未测。
+
 ## 已完成：Web 全栈跨模块审查与 5 项云同步/互通缺陷修复（`v0.9.3-web`，2026-12-24）
 
 - [x] 全量静态跨模块导出/桥接审查（10 份 Web JS + `harmony-core.js` + `host.*` 契约）与人工端到端走读，定位并修复 5 项缺陷：

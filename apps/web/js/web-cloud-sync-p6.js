@@ -1412,22 +1412,34 @@
       ? 'is-busy'
       : (isWarn ? 'is-warn' : (signed ? 'is-ok' : 'is-idle'));
 
-    wrap.innerHTML = `
-      <div class="cloud-status-bar-p6 ${isWarn ? 'is-warn' : ''} ${signed ? 'is-connected' : ''}">
-        <button type="button" class="cloud-status-copy-p6 cloud-status-trigger-p6" id="home-cloud-status-trigger-p6" title="查看或管理云同步">
-          <span class="cloud-status-dot-p6 ${dotClass}" aria-hidden="true"></span>
-          <b>云同步</b>
-          <span class="cloud-status-text-p6">${escHtml(statusText)}</span>
-        </button>
-        <div class="row-actions cloud-bar-actions-p6">
-          ${remoteSession ? `<button type="button" class="ghost mini-btn" id="home-cloud-resume-remote-p6">继续其他设备的练习（${(remoteSession.currentIndex || 0) + 1}/${remoteSession.questions.length}）</button>` : ''}
-          ${signed && !conflictCnt ? `<button type="button" class="ghost mini-btn" id="home-cloud-manage-btn-p6">管理</button>` : ''}
-          <button type="button" class="primary mini-btn cloud-home-btn-p6 ${checkVisible && signed && !syncStatus.busy && !conflictCnt && !syncStatus.failure && pendingCnt === 0 ? 'is-ok' : ''}" id="home-cloud-sync-btn-p6" ${syncStatus.busy ? 'disabled' : ''}>
+    const inHarmonyBanner = !!wrap.closest('.hm-home-banner');
+    if (inHarmonyBanner) {
+      wrap.innerHTML = `
+        <div class="hm-cloud-col">
+          <button type="button" class="hm-cloud-main-btn ${checkVisible && signed && !syncStatus.busy && !conflictCnt && !syncStatus.failure && pendingCnt === 0 ? 'is-ok' : ''}" id="home-cloud-sync-btn-p6" ${syncStatus.busy ? 'disabled' : ''}>
             ${syncStatus.busy ? '<span class="cloud-spinner-p6" aria-hidden="true"></span>' : ''}${escHtml(btnLabel)}
           </button>
+          ${enabled ? `<button type="button" class="hm-cloud-status-link" id="home-cloud-status-trigger-p6" title="管理云同步">${escHtml(statusText)}</button>` : ''}
         </div>
-      </div>
-    `;
+      `;
+    } else {
+      wrap.innerHTML = `
+        <div class="cloud-status-bar-p6 ${isWarn ? 'is-warn' : ''} ${signed ? 'is-connected' : ''}">
+          <button type="button" class="cloud-status-copy-p6 cloud-status-trigger-p6" id="home-cloud-status-trigger-p6" title="查看或管理云同步">
+            <span class="cloud-status-dot-p6 ${dotClass}" aria-hidden="true"></span>
+            <b>云同步</b>
+            <span class="cloud-status-text-p6">${escHtml(statusText)}</span>
+          </button>
+          <div class="row-actions cloud-bar-actions-p6">
+            ${remoteSession ? `<button type="button" class="ghost mini-btn" id="home-cloud-resume-remote-p6">继续其他设备的练习（${(remoteSession.currentIndex || 0) + 1}/${remoteSession.questions.length}）</button>` : ''}
+            ${signed && !conflictCnt ? `<button type="button" class="ghost mini-btn" id="home-cloud-manage-btn-p6">管理</button>` : ''}
+            <button type="button" class="primary mini-btn cloud-home-btn-p6 ${checkVisible && signed && !syncStatus.busy && !conflictCnt && !syncStatus.failure && pendingCnt === 0 ? 'is-ok' : ''}" id="home-cloud-sync-btn-p6" ${syncStatus.busy ? 'disabled' : ''}>
+              ${syncStatus.busy ? '<span class="cloud-spinner-p6" aria-hidden="true"></span>' : ''}${escHtml(btnLabel)}
+            </button>
+          </div>
+        </div>
+      `;
+    }
 
     const statusTrigger = $('#home-cloud-status-trigger-p6', wrap);
     if (statusTrigger) statusTrigger.onclick = () => openCloudModal();

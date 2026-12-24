@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="theme-color" content="#F4F5FA" />
-  <title>Misaka Quiz - v0.9.3-web：全面审查修复云同步题图缓存、顺序进度键与批量会话恢复</title>
+  <title>Misaka Quiz - v0.10.0-web：全面采用鸿蒙平板态 UI 布局（88px 侧边导航 / 首页品牌云同步横幅 / 练习与我的子页重构）</title>
   <script>
     (function(){
       try{
@@ -16,44 +16,47 @@
         if(mc)mc.setAttribute('content',t==='dark'?'#0E1627':(t==='eye_care'?'#EDE5DA':'#F4F5FA'));
         if(localStorage.getItem('misaka_web_splash_fast')==='0')document.documentElement.classList.add('misaka-splash-skip');
         if(localStorage.getItem('misaka_web_misaka_fast')==='0')document.documentElement.classList.add('misaka-mode-off');
+        if(localStorage.getItem('misaka_web_sidenav_fast')==='0')document.documentElement.classList.add('hm-bottom-nav');
       }catch(_){}
     })();
   </script>
   <link rel="icon" type="image/png" href="./app-icon.png" />
   <link rel="apple-touch-icon" href="./app-icon.png" />
-  <link rel="preload" as="image" href="./media/peeking.webp" />
   <link rel="stylesheet" href="./styles.css" />
   <link rel="stylesheet" href="./css/misaka-v2.css" />
-  <link rel="preload" as="image" href="./media/home_welcome_avatar.webp" />
-  <link rel="preload" as="image" href="./media/import_question_bank_folder.webp" />
+  <link rel="stylesheet" href="./css/harmony-tablet.css" />
 </head>
 <body>
   <div class="app-splash" aria-hidden="true">
     <div class="app-splash-card">
       <img class="app-splash-logo misaka-splash-illus-p6" src="./media/illus_splash.webp" alt="" />
-      <div class="app-splash-title">Misaka Quiz</div>
-      <div class="app-splash-subtitle">轻量刷题 · 题库导入 · 错题复习</div>
+      <div class="hm-splash-overlay-copy">
+        <div class="app-splash-title"><span class="hm-splash-brand-a">Misaka</span><span class="hm-splash-brand-b">Quiz</span></div>
+        <div class="app-splash-subtitle">让自律成为习惯，让成长看得见</div>
+        <div class="hm-splash-progress-track"><div class="hm-splash-progress-fill"></div></div>
+        <div class="hm-splash-loading-text">正在加载中…</div>
+      </div>
       <div class="app-splash-dots"><span></span><span></span><span></span></div>
     </div>
   </div>
 
   <div class="app">
-    <aside class="side">
+    <aside class="side" aria-label="主导航">
       <div class="brand">
         <img src="./app-icon.png" alt="图标" onerror="this.style.display='none'" />
         <div><b>Misaka Quiz</b><span>自导入题库 · 练习 · 考试</span></div>
       </div>
-      <button class="nav active" data-view="dashboard">首页</button>
-      <button class="nav" data-view="import">导入题库</button>
-      <button class="nav" data-view="banks">题库管理</button>
-      <button class="nav" data-view="practice">刷题练习</button>
-      <button class="nav" data-view="exam">考试模式</button>
-      <button class="nav" data-view="wrongbook">错题本</button>
-      <button class="nav" data-view="favorites">收藏夹</button>
-      <button class="nav" data-view="notebook">笔记本 <span id="nav-note-badge" class="pill nav-badge-p4" hidden>0</span></button>
-      <button class="nav" data-view="search">跨库搜题</button>
-      <button class="nav" data-view="records">记录</button>
-      <button class="nav" data-view="settings">设置/导出</button>
+      <button type="button" class="nav hm-rail-tab active" data-view="dashboard"><span class="hm-rail-icon" aria-hidden="true">🏠</span><span class="hm-rail-label">首页</span></button>
+      <button type="button" class="nav hm-rail-tab" data-view="practice"><span class="hm-rail-icon" aria-hidden="true">🎓</span><span class="hm-rail-label">练习</span></button>
+      <button type="button" class="nav hm-rail-tab" data-view="import"><span class="hm-rail-icon" aria-hidden="true">📥</span><span class="hm-rail-label">导入</span></button>
+      <button type="button" class="nav hm-rail-tab" data-view="settings"><span class="hm-rail-icon" aria-hidden="true">⚙️</span><span class="hm-rail-label">我的</span></button>
+      <button type="button" class="nav" data-view="banks">题库管理</button>
+      <button type="button" class="nav" data-view="exam">考试模式</button>
+      <button type="button" class="nav" data-view="wrongbook">错题本</button>
+      <button type="button" class="nav" data-view="favorites">收藏夹</button>
+      <button type="button" class="nav" data-view="notebook">笔记本 <span id="nav-note-badge" class="pill nav-badge-p4" hidden>0</span></button>
+      <button type="button" class="nav" data-view="search">跨库搜题</button>
+      <button type="button" class="nav" data-view="records">记录</button>
     </aside>
 
     <main class="main">
@@ -69,88 +72,71 @@
       </header>
 
       <section id="dashboard" class="view active">
-        <div id="home-cloud-bar-p6"></div>
-        <div class="hero-card dashboard-home-hero">
-          <div class="dashboard-home-main">
-            <p class="kicker">当前版本</p>
-            <h2 id="home-version-label">v0.9.3-web：全面审查修复云同步题图缓存、顺序进度键与批量会话恢复</h2>
-            <p class="dashboard-home-desc">支持一级分组直接练习，并完善题库管理、学习记录与跨端数据兼容。</p><div id="home-practice-scope-v8916" class="practice-scope-summary-v8916 home-practice-scope-v8916"></div>
-            <div class="dashboard-action-grid" aria-label="首页快捷入口">
-              <button type="button" class="dashboard-action-card blue" onclick="var n=document.querySelector('.nav[data-view=&quot;practice&quot;]');if(n)n.click();">
-                <span>开始刷题</span><small>顺序练习</small>
-              </button>
-              <button type="button" class="dashboard-action-card green" onclick="var n=document.querySelector('.nav[data-view=&quot;import&quot;]');if(n)n.click();">
-                <span>导入题库</span><small>题库导入</small>
-              </button>
-              <button type="button" class="dashboard-action-card violet" onclick="var n=document.querySelector('.nav[data-view=&quot;banks&quot;]');if(n)n.click();">
-                <span>管理题库</span><small>查看管理</small>
-              </button>
-              <button type="button" class="dashboard-action-card amber" onclick="var n=document.querySelector('.nav[data-view=&quot;settings&quot;]');if(n)n.click();">
-                <span>设置导出</span><small>数据备份</small>
-              </button>
-              <button type="button" class="dashboard-action-card blue" onclick="var n=document.querySelector('.nav[data-view=&quot;favorites&quot;]');if(n)n.click();">
-                <span>收藏夹</span><small>重点收藏</small>
-              </button>
-              <button type="button" class="dashboard-action-card green" onclick="var n=document.querySelector('.nav[data-view=&quot;notebook&quot;]');if(n)n.click();">
-                <span>笔记本 <i id="home-note-badge" class="home-badge-p4" hidden>0</i></span><small>待做笔记</small>
-              </button>
-              <button type="button" class="dashboard-action-card violet" onclick="var n=document.querySelector('.nav[data-view=&quot;records&quot;]');if(n)n.click();">
-                <span>学习记录</span><small>作答复盘</small>
-              </button>
-              <button type="button" class="dashboard-action-card amber" onclick="var n=document.querySelector('.nav[data-view=&quot;search&quot;]');if(n)n.click();">
-                <span>跨库搜题</span><small>全文检索</small>
-              </button>
-            </div>
+        <div class="hm-home-banner">
+          <div class="hm-home-banner-copy">
+            <div class="hm-home-brand-title">Misaka Quiz</div>
+            <h2 id="home-version-label">v0.10.0-web：全面采用鸿蒙平板态 UI 布局（88px 侧边导航 / 首页品牌云同步横幅 / 练习与我的子页重构）</h2>
           </div>
-          <div class="dashboard-home-side">
-            <div class="hero-visual-card dashboard-character-card">
-              <img class="hero-mascot hero-mascot-main" src="./media/splash_mascot.webp" alt="Misaka Quiz 首页欢迎素材" />
-            </div>
-            <div class="dashboard-stat-grid hero-stats-app">
-              <div><b id="stat-total">0</b><span>当前练习范围题数</span></div>
-              <div><b id="stat-wrong">0</b><span>错题数</span></div>
-              <div><b id="stat-records">0</b><span>记录数</span></div>
-            </div>
+          <div id="home-cloud-bar-p6"></div>
+        </div>
+
+        <div class="hm-metric-row">
+          <button type="button" class="hm-metric-card is-clickable" id="hm-home-scope-card" title="切换练习范围">
+            <span class="hm-metric-value" id="hm-home-scope-value">加载中…</span>
+            <span class="hm-metric-label" id="hm-home-scope-label">练习题库</span>
+          </button>
+          <div class="hm-metric-card">
+            <b class="hm-metric-value" id="stat-total">0</b>
+            <span class="hm-metric-label">可用题目</span>
+          </div>
+          <div class="hm-metric-card">
+            <b class="hm-metric-value" id="stat-wrong">0</b>
+            <span class="hm-metric-label">错题</span>
           </div>
         </div>
 
         <div id="home-resume-banner-wrap"></div>
+        <div id="hm-home-remote-practice" class="hm-remote-practice-wrap"></div>
 
-        <div class="dashboard-lower-grid">
-          <div class="card dashboard-panel">
-            <div class="section-head compact"><div><p class="kicker">Practice</p><h3>学习建议</h3></div></div>
-            <ul class="dashboard-tips">
-              <li>先顺序练习建立题感，再用随机练习检查薄弱点。</li>
-              <li>错题会自动进入错题本，建议每天集中复习一次。</li>
-              <li>考试前用模拟考试确认限时状态和正确率。</li>
-            </ul>
-          </div>
-          <div class="card dashboard-panel">
-            <div class="section-head compact"><div><p class="kicker">Stat</p><h3>学习统计</h3></div></div>
-            <div class="dashboard-stats-row learning-stats-v42" aria-label="学习统计">
-              <div class="learning-stat-tile-v42">
-                <span>今日练习</span>
-                <b id="stat-today-count">0</b>
-              </div>
-              <div class="learning-stat-tile-v42">
-                <span>正确率</span>
-                <b id="stat-today-rate">—</b>
-              </div>
-              <div class="learning-stat-tile-v42">
-                <span>待复习错题</span>
-                <b id="stat-review-due">0</b>
-              </div>
-              <div class="learning-stat-tile-v42">
-                <span>总练习次数</span>
-                <b id="stat-total-practice">0</b>
-              </div>
-            </div>
-          </div>
-          <div class="card dashboard-panel">
-            <div class="section-head compact"><div><p class="kicker">Data</p><h3>数据备份</h3></div></div>
-            <p class="muted">题库和练习记录保存在浏览器本地。更换浏览器、清理缓存或重装 App 前，请先导出全部数据 JSON。</p>
-            <div class="actions dashboard-card-actions"><button type="button" class="ghost" onclick="var n=document.querySelector('.nav[data-view=&quot;settings&quot;]');if(n)n.click();">去设置/导出</button></div>
-          </div>
+        <div class="hm-home-actions">
+          <button type="button" class="hm-pill-btn is-primary is-grow" id="hm-home-start-practice">开始练习</button>
+          <button type="button" class="hm-pill-btn is-primary is-grow" id="hm-home-start-exam">开始考试</button>
+        </div>
+
+        <div class="hm-shortcut-grid" aria-label="首页快捷入口">
+          <button type="button" class="hm-shortcut-card" data-hm-go="banks">
+            <span class="hm-shortcut-title">题库管理</span>
+            <span class="hm-shortcut-sub" id="hm-sc-banks-val">0 库</span>
+          </button>
+          <button type="button" class="hm-shortcut-card" data-hm-go="wrongbook">
+            <span class="hm-shortcut-title">错题本</span>
+            <span class="hm-shortcut-sub" id="hm-sc-wrong-val">0 题</span>
+          </button>
+          <button type="button" class="hm-shortcut-card" data-hm-go="favorites">
+            <span class="hm-shortcut-title">收藏夹</span>
+            <span class="hm-shortcut-sub" id="hm-sc-fav-val">0 题</span>
+          </button>
+          <button type="button" class="hm-shortcut-card" data-hm-go="notebook">
+            <span class="hm-shortcut-title">笔记本 <i id="home-note-badge" class="home-badge-p4" hidden>0</i></span>
+            <span class="hm-shortcut-sub" id="hm-sc-note-val">0 题</span>
+          </button>
+          <button type="button" class="hm-shortcut-card" data-hm-go="records">
+            <span class="hm-shortcut-title">学习记录</span>
+            <span class="hm-shortcut-sub" id="hm-sc-records-val">0 条</span>
+          </button>
+          <button type="button" class="hm-shortcut-card" data-hm-go="search">
+            <span class="hm-shortcut-title">跨库搜题</span>
+            <span class="hm-shortcut-sub">全文检索</span>
+          </button>
+        </div>
+
+        <div class="hm-legacy-hidden" aria-hidden="true">
+          <div id="home-practice-scope-v8916"></div>
+          <b id="stat-records">0</b>
+          <b id="stat-today-count">0</b>
+          <b id="stat-today-rate">—</b>
+          <b id="stat-review-due">0</b>
+          <b id="stat-total-practice">0</b>
         </div>
       </section>
 
@@ -373,6 +359,7 @@ C. 判断题
   <script src="./js/web-theme-appearance-p6.js"></script>
   <script src="./js/web-cloud-sync-p6.js"></script>
   <script src="./js/web-storage-diagnostics-p10.js"></script>
+  <script src="./js/web-harmony-shell.js"></script>
   <script src="./app.js"></script>
 
 </body>
